@@ -29,13 +29,6 @@
     ::-webkit-scrollbar-thumb:hover {
       background: #4b5563;
     }
-    video {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      border-radius: 0.75rem;
-      background-color: #09090b;
-    }
   </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 h-screen w-screen overflow-hidden flex flex-col">
@@ -48,25 +41,24 @@
     <div class="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-6 sm:p-8 shadow-2xl">
       <div class="flex items-center gap-3 mb-6">
         <div class="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center shrink-0">
-          <!-- Video icon SVG -->
+          <!-- Chat icon SVG -->
           <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
           </svg>
         </div>
         <div>
           <h1 class="text-xl font-bold text-white leading-tight">Team Room</h1>
-          <p class="text-xs text-zinc-400">Zero-server P2P chat & video. No accounts.</p>
+          <p class="text-xs text-zinc-400">Zero-server real-time chat. No accounts.</p>
         </div>
       </div>
 
       <form id="join-form" class="flex flex-col gap-4">
         <div>
-          <label for="name-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Display Name</label>
+          <label for="name-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Your Name</label>
           <input
             id="name-input"
             type="text"
             placeholder="e.g., Alex"
-            required
             class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
           />
         </div>
@@ -84,7 +76,7 @@
 
         <div>
           <label for="password-input" class="block text-xs font-medium text-zinc-400 mb-1.5">
-            Room Password <span class="text-zinc-600">(Optional, encrypts signaling)</span>
+            Room Password <span class="text-zinc-600">(Optional, separates rooms)</span>
           </label>
           <input
             id="password-input"
@@ -105,136 +97,84 @@
     </div>
   </div>
 
-  <!-- MAIN APP SCREEN -->
-  <div id="app" class="hidden flex-1 flex flex-col lg:flex-row h-full overflow-hidden">
-    
-    <!-- Left/Top: Video Stage & Controls -->
-    <div class="flex-1 flex flex-col min-w-0 bg-zinc-950">
-      <!-- Top Header Bar -->
-      <header class="h-14 px-4 border-b border-zinc-800/80 bg-zinc-900/60 flex items-center justify-between shrink-0">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
-          <h2 id="room-title" class="font-semibold text-sm sm:text-base truncate">Room</h2>
-          <span id="peer-count" class="text-xs bg-zinc-800 text-zinc-300 px-2 py-0.5 rounded-full shrink-0">1 online</span>
-        </div>
-
-        <div class="flex items-center gap-2">
-          <!-- Quick Switch Room form (visible on all screen sizes) -->
-          <form id="switch-room-form" class="flex items-center gap-1.5 mr-1">
-            <input
-              id="switch-room-input"
-              type="text"
-              placeholder="Switch room..."
-              class="w-24 sm:w-32 md:w-36 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-            />
-            <button
-              type="submit"
-              class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2.5 py-1 rounded-lg transition cursor-pointer"
-            >
-              Go
-            </button>
-          </form>
-
-          <button
-            id="copy-link-btn"
-            class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded-lg transition flex items-center gap-1.5"
-            title="Copy room link"
-          >
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-            </svg>
-            <span class="hidden sm:inline">Copy Invite</span>
-          </button>
-          <button
-            id="leave-btn"
-            class="text-xs bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-lg transition"
-          >
-            Leave
-          </button>
-        </div>
-      </header>
-
-      <!-- Video Grid Area -->
-      <div id="videos-wrapper" class="flex-1 p-3 sm:p-4 overflow-y-auto flex items-center justify-center relative">
-        <!-- Empty State Placeholder -->
-        <div id="empty-video-state" class="text-center max-w-xs text-zinc-500">
-          <div class="w-14 h-14 mx-auto mb-3 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center">
-            <svg class="w-7 h-7 text-zinc-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-            </svg>
-          </div>
-          <p class="text-sm font-medium text-zinc-400">Text chat is active</p>
-          <p class="text-xs mt-1">Click <span class="text-zinc-300">Cam & Mic</span> or <span class="text-zinc-300">Share Screen</span> below to start streaming video.</p>
-        </div>
-
-        <!-- Actual Grid of Video Tiles -->
-        <div id="videos" class="hidden w-full h-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-3 auto-rows-fr"></div>
+  <!-- MAIN APP SCREEN (Full-Page Chat) -->
+  <div id="app" class="hidden flex-1 flex flex-col h-full w-full overflow-hidden">
+    <!-- Top Header Bar -->
+    <header class="h-14 px-4 border-b border-zinc-800/80 bg-zinc-900/80 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
+        <h2 id="room-title" class="font-semibold text-sm sm:text-base truncate">Room</h2>
+        <span id="peer-count" class="text-xs bg-zinc-800 text-zinc-300 px-2 py-0.5 rounded-full shrink-0">1 online</span>
       </div>
 
-      <!-- Bottom Control Bar -->
-      <div class="p-3 bg-zinc-900 border-t border-zinc-800 flex flex-wrap items-center justify-center gap-2 sm:gap-3 shrink-0">
-        <button
-          id="cam-btn"
-          class="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-2.5 rounded-xl transition cursor-pointer"
-        >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-          </svg>
-          <span>Enable Cam & Mic</span>
-        </button>
+      <div class="flex items-center gap-2">
+        <!-- Quick Switch Room form (visible on all screen sizes) -->
+        <form id="switch-room-form" class="flex items-center gap-1.5 mr-1">
+          <input
+            id="switch-room-input"
+            type="text"
+            placeholder="Switch room..."
+            class="w-24 sm:w-32 md:w-36 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          <button
+            type="submit"
+            class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2.5 py-1 rounded-lg transition cursor-pointer"
+          >
+            Go
+          </button>
+        </form>
 
-        <button
-          id="screen-btn"
-          class="flex items-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-sm font-medium px-4 py-2.5 rounded-xl transition cursor-pointer"
-        >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-          </svg>
-          <span>Share Screen</span>
-        </button>
-
-        <button
-          id="toggle-chat-btn"
-          class="lg:hidden flex items-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-sm font-medium px-4 py-2.5 rounded-xl transition cursor-pointer"
-        >
-          <span>Chat</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Right/Bottom: Chat Sidebar -->
-    <aside id="chat-panel" class="w-full lg:w-80 xl:w-96 h-72 lg:h-full bg-zinc-900 border-t lg:border-t-0 lg:border-l border-zinc-800 flex flex-col shrink-0">
-      <div class="h-14 px-4 border-b border-zinc-800 flex items-center justify-between shrink-0">
-        <span class="font-semibold text-sm text-zinc-200">Room Chat</span>
         <button
           id="clear-chat-btn"
-          class="text-xs text-zinc-500 hover:text-zinc-300 transition"
+          class="hidden sm:inline-flex text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-3 py-1.5 rounded-lg transition"
           title="Clear saved local chat history"
         >
           Clear History
         </button>
-      </div>
 
+        <button
+          id="copy-link-btn"
+          class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded-lg transition flex items-center gap-1.5"
+          title="Copy room link"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+          </svg>
+          <span class="hidden sm:inline">Copy Invite</span>
+        </button>
+        <button
+          id="leave-btn"
+          class="text-xs bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-lg transition"
+        >
+          Leave
+        </button>
+      </div>
+    </header>
+
+    <!-- Full-Page Chat Panel -->
+    <main id="chat-panel" class="flex-1 w-full bg-zinc-950 flex flex-col overflow-hidden">
       <!-- Messages List -->
-      <div id="messages" class="flex-1 p-4 overflow-y-auto flex flex-col gap-2.5"></div>
+      <div id="messages" class="flex-1 w-full max-w-4xl mx-auto p-4 sm:p-6 overflow-y-auto flex flex-col gap-3"></div>
 
       <!-- Chat Input Form -->
-      <form id="chat-form" class="p-3 border-t border-zinc-800 flex gap-2 shrink-0">
-        <input
-          id="msg-input"
-          type="text"
-          placeholder="Message the team..."
-          autocomplete="off"
-          class="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
-        <button
-          type="submit"
-          class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2.5 rounded-xl text-sm font-medium transition shrink-0"
-        >
-          Send
-        </button>
-      </form>
-    </aside>
+      <div class="border-t border-zinc-800 bg-zinc-900/60 shrink-0">
+        <form id="chat-form" class="max-w-4xl mx-auto p-3 sm:p-4 flex gap-2">
+          <input
+            id="msg-input"
+            type="text"
+            placeholder="Message the team..."
+            autocomplete="off"
+            class="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button
+            type="submit"
+            class="bg-blue-600 hover:bg-blue-500 text-white px-5 py-3 rounded-xl text-sm font-semibold transition shrink-0 cursor-pointer"
+          >
+            Send
+          </button>
+        </form>
+      </div>
+    </main>
   </div>
 
   <!-- Application Logic using MQTT over WebSockets (cross-device) + BroadcastChannel fallback -->
@@ -249,17 +189,12 @@
     const app = document.getElementById('app');
     const roomTitle = document.getElementById('room-title');
     const peerCountEl = document.getElementById('peer-count');
-    const videosDiv = document.getElementById('videos');
-    const emptyVideoState = document.getElementById('empty-video-state');
     const messagesDiv = document.getElementById('messages');
     const chatPanel = document.getElementById('chat-panel');
 
-    const camBtn = document.getElementById('cam-btn');
-    const screenBtn = document.getElementById('screen-btn');
     const copyLinkBtn = document.getElementById('copy-link-btn');
     const leaveBtn = document.getElementById('leave-btn');
     const clearChatBtn = document.getElementById('clear-chat-btn');
-    const toggleChatBtn = document.getElementById('toggle-chat-btn');
     const switchRoomForm = document.getElementById('switch-room-form');
     const switchRoomInput = document.getElementById('switch-room-input');
 
@@ -270,7 +205,6 @@
     let myName = 'Guest';
     let myClientId = 'user_' + Math.random().toString(36).slice(2, 10);
     let currentRoomName = '';
-    let localStream = null;
     const peers = new Set();
     const peerNames = new Map();
     const seenMsgIds = new Set();
@@ -315,15 +249,6 @@
     }
 
     /**
-     * Shows or hides the empty video state placeholder based on active video tiles
-     */
-    function updateVideoLayout() {
-      const hasVideos = videosDiv.children.length > 0;
-      emptyVideoState.classList.toggle('hidden', hasVideos);
-      videosDiv.classList.toggle('hidden', !hasVideos);
-    }
-
-    /**
      * Connects to a real-time room via MQTT WebSockets + local BroadcastChannel
      */
     function enterRoom(roomName, password = '') {
@@ -342,12 +267,7 @@
       seenMsgIds.clear();
       updatePeerCount();
 
-      // Clear previous room's videos and chat UI
-      videosDiv.innerHTML = '';
-      if (localStream) {
-        addVideoTile('me', localStream, `${myName} (You)`, true);
-      }
-      updateVideoLayout();
+      // Clear previous room's chat UI
       messagesDiv.innerHTML = '';
 
       currentRoomName = roomName;
@@ -545,45 +465,6 @@
     }
 
     /**
-     * Adds or updates a video tile inside the grid
-     */
-    function addVideoTile(id, stream, label, muted = false) {
-      let tile = document.getElementById(`tile-${id}`);
-      if (!tile) {
-        tile = document.createElement('div');
-        tile.id = `tile-${id}`;
-        tile.className = 'relative bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden min-h-[180px]';
-
-        const video = document.createElement('video');
-        video.autoplay = true;
-        video.playsInline = true;
-        video.muted = muted;
-        tile.appendChild(video);
-
-        const badge = document.createElement('span');
-        badge.id = `label-${id}`;
-        badge.className = 'absolute bottom-2 left-2 bg-black/60 backdrop-blur-sm text-white text-xs px-2.5 py-1 rounded-lg';
-        badge.textContent = label;
-        tile.appendChild(badge);
-
-        videosDiv.appendChild(tile);
-      }
-
-      const videoEl = tile.querySelector('video');
-      videoEl.srcObject = stream;
-      updateVideoLayout();
-    }
-
-    /**
-     * Removes a video tile from the grid
-     */
-    function removeVideoTile(id) {
-      const tile = document.getElementById(`tile-${id}`);
-      if (tile) tile.remove();
-      updateVideoLayout();
-    }
-
-    /**
      * Join Room Handler
      */
     joinForm.addEventListener('submit', (e) => {
@@ -627,47 +508,6 @@
     });
 
     /**
-     * Enable Camera & Microphone
-     */
-    camBtn.addEventListener('click', async () => {
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-        addVideoTile('me', localStream, `${myName} (You)`, true);
-        if (room) room.addStream(localStream);
-
-        camBtn.disabled = true;
-        camBtn.classList.replace('bg-blue-600', 'bg-emerald-600');
-        camBtn.classList.replace('hover:bg-blue-500', 'hover:bg-emerald-600');
-        camBtn.querySelector('span').textContent = 'Cam & Mic On';
-        showToast('Camera and microphone enabled.', 'success');
-      } catch (err) {
-        showToast('Could not access camera/mic. Make sure you are on HTTPS and grant permission.', 'error');
-        console.error(err);
-      }
-    });
-
-    /**
-     * Share Screen
-     */
-    screenBtn.addEventListener('click', async () => {
-      try {
-        const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-        addVideoTile('my-screen', screenStream, `${myName}'s Screen`, true);
-        if (room) room.addStream(screenStream);
-
-        // Remove tile when user clicks browser "Stop sharing" button
-        screenStream.getVideoTracks()[0].addEventListener('ended', () => {
-          removeVideoTile('my-screen');
-          showToast('Screen sharing stopped.', 'info');
-        });
-      } catch (err) {
-        if (err.name !== 'NotAllowedError') {
-          showToast('Could not start screen sharing.', 'error');
-        }
-      }
-    });
-
-    /**
      * Copy Invite Link (uses document.execCommand for iFrame compatibility)
      */
     copyLinkBtn.addEventListener('click', () => {
@@ -697,20 +537,9 @@
     });
 
     /**
-     * Toggle Chat Panel on Mobile
-     */
-    toggleChatBtn.addEventListener('click', () => {
-      chatPanel.classList.toggle('hidden');
-    });
-
-    /**
      * Leave Room (resets UI in-place without reloading the page)
      */
     leaveBtn.addEventListener('click', () => {
-      if (localStream) {
-        localStream.getTracks().forEach((track) => track.stop());
-        localStream = null;
-      }
       if (mqttClient) {
         try { mqttClient.end(true); } catch (err) { console.warn(err); }
         mqttClient = null;
@@ -725,16 +554,8 @@
       seenMsgIds.clear();
       updatePeerCount();
 
-      // Reset video grid and chat UI
-      videosDiv.innerHTML = '';
-      updateVideoLayout();
+      // Reset chat UI
       messagesDiv.innerHTML = '';
-
-      // Reset camera button state
-      camBtn.disabled = false;
-      camBtn.classList.remove('bg-emerald-600', 'hover:bg-emerald-600');
-      camBtn.classList.add('bg-blue-600', 'hover:bg-blue-500');
-      camBtn.querySelector('span').textContent = 'Enable Cam & Mic';
 
       // Switch back to the join screen
       app.classList.add('hidden');
