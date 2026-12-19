@@ -234,14 +234,14 @@
       </form>
     </aside>
   </div>
-
-  <!-- Application Logic using Trystero (BitTorrent public signaling relays) + BroadcastChannel fallback -->
+  <!-- Application Logic using Trystero (BitTorrent/Nostr public signaling relays) + BroadcastChannel fallback -->
   <script type="module">
     let joinRoom = null;
     const cdnUrls = [
-      'https://esm.sh/trystero/torrent',
-      'https://cdn.jsdelivr.net/npm/trystero@0.20.0/torrent/+esm',
-      'https://unpkg.com/trystero@0.20.0/src/torrent.js'
+      'https://esm.sh/trystero@0.20.0/nostr',
+      'https://esm.sh/trystero@0.20.0/torrent',
+      'https://cdn.jsdelivr.net/npm/trystero@0.20.0/nostr/+esm',
+      'https://cdn.jsdelivr.net/npm/trystero@0.20.0/torrent/+esm'
     ];
 
     for (const url of cdnUrls) {
