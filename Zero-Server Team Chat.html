@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zero-Server Team Chat</title>
+  <!-- Load Tailwind CSS for responsive, modern styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Load Inter font -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    /* Custom subtle scrollbar for chat and video grid */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #374151;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #4b5563;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 0.75rem;
+      background-color: #09090b;
+    }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 h-screen w-screen overflow-hidden flex flex-col">
+
+  <!-- Toast Notification / Message Box Container (Replaces alert/confirm) -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- JOIN SCREEN -->
+  <div id="join-screen" class="flex-1 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-6 sm:p-8 shadow-2xl">
+      <div class="flex items-center gap-3 mb-6">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center shrink-0">
+          <!-- Video icon SVG -->
+          <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-xl font-bold text-white leading-tight">Team Room</h1>
+          <p class="text-xs text-zinc-400">Zero-server P2P chat & video. No accounts.</p>
+        </div>
+      </div>
+
+      <form id="join-form" class="flex flex-col gap-4">
+        <div>
+          <label for="name-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Display Name</label>
+          <input
+            id="name-input"
+            type="text"
+            placeholder="e.g., Alex"
+            required
+            class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+          />
+        </div>
+
+        <div>
+          <label for="room-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Room Name</label>
+          <input
+            id="room-input"
+            type="text"
+            placeholder="e.g., team-alpha-123"
+            required
+            class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+          />
+        </div>
+
+        <div>
+          <label for="password-input" class="block text-xs font-medium text-zinc-400 mb-1.5">
+            Room Password <span class="text-zinc-600">(Optional, encrypts signaling)</span>
+          </label>
+          <input
+            id="password-input"
+            type="password"
+            placeholder="Leave blank for open room"
+            class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+          />
+        </div>
+
+        <button
+          type="submit"
+          id="join-btn"
+          class="mt-2 w-full bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold py-3 px-4 rounded-xl transition cursor-pointer shadow-lg shadow-blue-900/20"
+        >
+          Join Room
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIN APP SCREEN -->
+  <div id="app" class="hidden flex-1 flex flex-col lg:flex-row h-full overflow-hidden">
+    
+    <!-- Left/Top: Video Stage & Controls -->
+    <div class="flex-1 flex flex-col min-w-0 bg-zinc-950">
+      <!-- Top Header Bar -->
+      <header class="h-14 px-4 border-b border-zinc-800/80 bg-zinc-900/60 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
+          <h2 id="room-title" class="font-semibold text-sm sm:text-base truncate">Room</h2>
+          <span id="peer-count" class="text-xs bg-zinc-800 text-zinc-300 px-2 py-0.5 rounded-full shrink-0">1 online</span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <!-- Quick Switch Room form (visible on all screen sizes) -->
+          <form id="switch-room-form" class="flex items-center gap-1.5 mr-1">
+            <input
+              id="switch-room-input"
+              type="text"
+              placeholder="Switch room..."
+              class="w-24 sm:w-32 md:w-36 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+            <button
+              type="submit"
+              class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2.5 py-1 rounded-lg transition cursor-pointer"
+            >
+              Go
+            </button>
+          </form>
+
+          <button
+            id="copy-link-btn"
+            class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded-lg transition flex items-center gap-1.5"
+            title="Copy room link"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <span class="hidden sm:inline">Copy Invite</span>
+          </button>
+          <button
+            id="leave-btn"
+            class="text-xs bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-lg transition"
+          >
+            Leave
+          </button>
+        </div>
+      </header>
+
+      <!-- Video Grid Area -->
+      <div id="videos-wrapper" class="flex-1 p-3 sm:p-4 overflow-y-auto flex items-center justify-center relative">
+        <!-- Empty State Placeholder -->
+        <div id="empty-video-state" class="text-center max-w-xs text-zinc-500">
+          <div class="w-14 h-14 mx-auto mb-3 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center">
+            <svg class="w-7 h-7 text-zinc-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+          </div>
+          <p class="text-sm font-medium text-zinc-400">Text chat is active</p>
+          <p class="text-xs mt-1">Click <span class="text-zinc-300">Cam & Mic</span> or <span class="text-zinc-300">Share Screen</span> below to start streaming video.</p>
+        </div>
+
+        <!-- Actual Grid of Video Tiles -->
+        <div id="videos" class="hidden w-full h-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-3 auto-rows-fr"></div>
+      </div>
+
+      <!-- Bottom Control Bar -->
+      <div class="p-3 bg-zinc-900 border-t border-zinc-800 flex flex-wrap items-center justify-center gap-2 sm:gap-3 shrink-0">
+        <button
+          id="cam-btn"
+          class="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-2.5 rounded-xl transition cursor-pointer"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+          </svg>
+          <span>Enable Cam & Mic</span>
+        </button>
+
+        <button
+          id="screen-btn"
+          class="flex items-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-sm font-medium px-4 py-2.5 rounded-xl transition cursor-pointer"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+          </svg>
+          <span>Share Screen</span>
+        </button>
+
+        <button
+          id="toggle-chat-btn"
+          class="lg:hidden flex items-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-sm font-medium px-4 py-2.5 rounded-xl transition cursor-pointer"
+        >
+          <span>Chat</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Right/Bottom: Chat Sidebar -->
+    <aside id="chat-panel" class="w-full lg:w-80 xl:w-96 h-72 lg:h-full bg-zinc-900 border-t lg:border-t-0 lg:border-l border-zinc-800 flex flex-col shrink-0">
+      <div class="h-14 px-4 border-b border-zinc-800 flex items-center justify-between shrink-0">
+        <span class="font-semibold text-sm text-zinc-200">Room Chat</span>
+        <button
+          id="clear-chat-btn"
+          class="text-xs text-zinc-500 hover:text-zinc-300 transition"
+          title="Clear saved local chat history"
+        >
+          Clear History
+        </button>
+      </div>
+
+      <!-- Messages List -->
+      <div id="messages" class="flex-1 p-4 overflow-y-auto flex flex-col gap-2.5"></div>
+
+      <!-- Chat Input Form -->
+      <form id="chat-form" class="p-3 border-t border-zinc-800 flex gap-2 shrink-0">
+        <input
+          id="msg-input"
+          type="text"
+          placeholder="Message the team..."
+          autocomplete="off"
+          class="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <button
+          type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2.5 rounded-xl text-sm font-medium transition shrink-0"
+        >
+  <!-- Application Logic using Trystero (BitTorrent public signaling relays) + BroadcastChannel fallback -->
+  <script type="module">
+    let joinRoom = null;
+    try {
+      const trystero = await import('https://esm.sh/trystero/torrent');
+      joinRoom = trystero.joinRoom;
+    } catch (err) {
+      console.warn('Trystero CDN could not be loaded. Falling back to local multi-tab chat.', err);
+    }
+
+    // DOM Elements
+    const joinScreen = document.getElementById('join-screen');
+    const joinForm = document.getElementById('join-form');
+    const nameInput = document.getElementById('name-input');
+    const roomInput = document.getElementById('room-input');
+    const passwordInput = document.getElementById('password-input');
+
+    const app = document.getElementById('app');
+    const roomTitle = document.getElementById('room-title');
+    const peerCountEl = document.getElementById('peer-count');
+    const videosDiv = document.getElementById('videos');
+    const emptyVideoState = document.getElementById('empty-video-state');
+    const messagesDiv = document.getElementById('messages');
+    const chatPanel = document.getElementById('chat-panel');
+
+    const camBtn = document.getElementById('cam-btn');
+    const screenBtn = document.getElementById('screen-btn');
+    const copyLinkBtn = document.getElementById('copy-link-btn');
+    const leaveBtn = document.getElementById('leave-btn');
+    const clearChatBtn = document.getElementById('clear-chat-btn');
+    const toggleChatBtn = document.getElementById('toggle-chat-btn');
+    const switchRoomForm = document.getElementById('switch-room-form');
+    const switchRoomInput = document.getElementById('switch-room-input');
+
+    // App State
+    let room = null;
+    let localChannel = null;
+    let sendChat = null;
+    let sendProfile = null;
+    let myName = 'Guest';
+    let currentRoomName = '';
+    let localStream = null;
+    const peers = new Set();
+    const peerNames = new Map();
+
+    // Auto-fill room name from URL hash safely if present (e.g., #team-alpha)
+    try {
+      if (window.location.hash && window.location.hash.length > 1) {
+        roomInput.value = decodeURIComponent(window.location.hash.slice(1));
+      }
+    } catch (e) {
+      // Ignore hash read errors in restricted preview iframes
+    }
+    // Restore previous display name if saved
+    const savedName = localStorage.getItem('teamchat_display_name');
+    if (savedName) nameInput.value = savedName;
+
+    /**
+     * Shows a temporary toast notification in the top-right corner
+     */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const colors = {
+        info: 'bg-zinc-800 border-zinc-700 text-zinc-100',
+        success: 'bg-emerald-900/90 border-emerald-700 text-emerald-100',
+        error: 'bg-red-900/90 border-red-700 text-red-100'
+      };
+      toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl border text-sm shadow-lg transition-opacity duration-300 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 3000);
+    }
+
+    /**
+     * Updates the online peer counter badge in the header
+     */
+    function updatePeerCount() {
+      const count = peers.size + 1;
+      peerCountEl.textContent = `${count} online`;
+    }
+
+    /**
+     * Shows or hides the empty state placeholder depending on active video tiles
+     */
+    function updateVideoLayout() {
+      const hasVideos = videosDiv.children.length > 0;
+      if (hasVideos) {
+        emptyVideoState.classList.add('hidden');
+        videosDiv.classList.remove('hidden');
+      } else {
+        emptyVideoState.classList.remove('hidden');
+        videosDiv.classList.add('hidden');
+      }
+    }
+
+    /**
+     * Returns the localStorage key for the current room's chat history
+     */
+    function getStorageKey() {
+      return `teamchat_history_${currentRoomName.toLowerCase()}`;
+    }
+
+    /**
+     * Saves a message to localStorage for the current room
+     */
+    function saveMessageToHistory(sender, text, timestamp) {
+      if (!currentRoomName) return;
+      try {
+        const key = getStorageKey();
+        const history = JSON.parse(localStorage.getItem(key) || '[]');
+        history.push({ sender, text, timestamp });
+        // Keep the last 200 messages per room
+        if (history.length > 200) history.shift();
+        localStorage.setItem(key, JSON.stringify(history));
+      } catch (err) {
+        console.warn('Could not save chat history:', err);
+      }
+    }
+
+    /**
+     * Loads and renders saved chat history for the current room
+     */
+    function loadSavedHistory() {
+      try {
+        const history = JSON.parse(localStorage.getItem(getStorageKey()) || '[]');
+        history.forEach((msg) => {
+          renderMessage(msg.sender, msg.text, msg.timestamp, false, false);
+        });
+      } catch (err) {
+        console.warn('Could not load chat history:', err);
+      }
+    }
+
+    /**
+     * Renders a chat message bubble into the messages container
+     */
+    function renderMessage(sender, text, timestamp = null, isSystem = false, save = true) {
+      const timeStr = timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const msgEl = document.createElement('div');
+
+      if (isSystem) {
+        msgEl.className = 'text-center text-xs text-zinc-500 my-1';
+        msgEl.textContent = text;
+      } else {
+        const isMe = sender.endsWith('(You)');
+        msgEl.className = `flex flex-col max-w-[90%] ${isMe ? 'self-end items-end' : 'self-start items-start'}`;
+
+        const meta = document.createElement('div');
+        meta.className = 'flex items-center gap-1.5 mb-1 px-1';
+        meta.innerHTML = `<span class="text-xs font-medium ${isMe ? 'text-blue-400' : 'text-zinc-400'}"></span><span class="text-[10px] text-zinc-600">${timeStr}</span>`;
+        meta.querySelector('span').textContent = sender;
+
+        const bubble = document.createElement('div');
+        bubble.className = `px-3.5 py-2 rounded-2xl text-sm break-words ${
+          isMe
+            ? 'bg-blue-600 text-white rounded-br-sm'
+            : 'bg-zinc-800 text-zinc-100 rounded-bl-sm'
+        }`;
+        bubble.textContent = text;
+
+        msgEl.appendChild(meta);
+        msgEl.appendChild(bubble);
+
+        if (save) {
+          saveMessageToHistory(sender, text, timeStr);
+        }
+      }
+
+      messagesDiv.appendChild(msgEl);
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    /**
+     * Adds or updates a video tile inside the grid
+     */
+    function addVideoTile(id, stream, label, muted = false) {
+      let tile = document.getElementById(`tile-${id}`);
+      if (!tile) {
+        tile = document.createElement('div');
+        tile.id = `tile-${id}`;
+        tile.className = 'relative bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden min-h-[180px]';
+
+        const video = document.createElement('video');
+        video.autoplay = true;
+        video.playsInline = true;
+        video.muted = muted;
+        tile.appendChild(video);
+
+        const badge = document.createElement('span');
+        badge.id = `label-${id}`;
+        badge.className = 'absolute bottom-2 left-2 bg-black/60 backdrop-blur-sm text-white text-xs px-2.5 py-1 rounded-lg';
+        badge.textContent = label;
+        tile.appendChild(badge);
+
+        videosDiv.appendChild(tile);
+      }
+
+      const videoEl = tile.querySelector('video');
+      videoEl.srcObject = stream;
+      updateVideoLayout();
+    }
+
+    /**
+     * Removes a video tile from the grid
+     */
+    function removeVideoTile(id) {
+      const tile = document.getElementById(`tile-${id}`);
+      if (tile) tile.remove();
+      updateVideoLayout();
+    }
+
+    /**
+     * Connects to a Trystero room and updates the UI
+     */
+    function enterRoom(roomName, password = '') {
+      // Cleanly disconnect any existing room first
+      if (room) {
+        try { room.leave(); } catch (err) { console.warn(err); }
+        room = null;
+      }
+      if (localChannel) {
+        try { localChannel.close(); } catch (err) { console.warn(err); }
+        localChannel = null;
+      }
+      sendChat = null;
+      sendProfile = null;
+      peers.clear();
+      peerNames.clear();
+      updatePeerCount();
+
+      // Clear previous room's videos and chat UI
+      videosDiv.innerHTML = '';
+      if (localStream) {
+        addVideoTile('me', localStream, `${myName} (You)`, true);
+      }
+      updateVideoLayout();
+      messagesDiv.innerHTML = '';
+
+      currentRoomName = roomName;
+      roomTitle.textContent = currentRoomName;
+      switchRoomInput.value = '';
+
+      // Ensure app and chat panel are visible
+      joinScreen.classList.add('hidden');
+      app.classList.remove('hidden');
+      chatPanel.classList.remove('hidden');
+
+      // Load any locally saved chat history for this specific room
+      loadSavedHistory();
+      renderMessage('System', `Joined room "${currentRoomName}". Waiting for peers...`, null, true, false);
+
+      // 1) Local multi-tab channel (works even without internet or if trackers are blocked)
+      if ('BroadcastChannel' in window) {
+        try {
+          localChannel = new BroadcastChannel(`teamchat_${currentRoomName.toLowerCase()}`);
+          localChannel.onmessage = (event) => {
+            const msg = event.data;
+            if (msg && msg.type === 'chat') {
+              renderMessage(msg.sender, msg.text);
+            }
+          };
+        } catch (err) {
+          console.warn('BroadcastChannel unavailable:', err);
+        }
+      }
+
+      // Unified send helper that sends via Trystero (if connected) AND local BroadcastChannel
+      const localSend = (payload) => {
+        if (localChannel) {
+          try {
+            localChannel.postMessage({ type: 'chat', ...payload });
+          } catch (err) {
+            console.warn(err);
+          }
+        }
+      };
+
+      // Default sendChat to localSend so chatting never silently fails
+      sendChat = localSend;
+
+      // 2) Configure Trystero room for cross-device P2P over the internet
+      if (!joinRoom) {
+        renderMessage('System', 'Running in local tab mode (cross-device P2P library did not load).', null, true, false);
+        return;
+      }
+
+      const config = { appId: 'zero-server-team-chat-app-v1' };
+      if (password) {
+        config.password = password;
+      }
+
+      try {
+        room = joinRoom(config, currentRoomName);
+      } catch (err) {
+        showToast('Could not connect to P2P relay. Using local tab chat.', 'error');
+        console.error(err);
+        return;
+      }
+
+      // If camera was already on, share it in the new room
+      if (localStream) {
+        room.addStream(localStream);
+      }
+
+      // Setup chat message action
+      const [sendChatAction, getChatAction] = room.makeAction('chat');
+      sendChat = (payload) => {
+        localSend(payload);
+        try { sendChatAction(payload); } catch (err) { console.warn(err); }
+      };
+      getChatAction((data) => {
+        renderMessage(data.sender, data.text);
+      });
+
+      // Setup profile action so peers know each other's display names
+      const [sendProfileAction, getProfileAction] = room.makeAction('profile');
+      sendProfile = sendProfileAction;
+      getProfileAction((data, peerId) => {
+        peerNames.set(peerId, data.name);
+        const labelEl = document.getElementById(`label-${peerId}`);
+        if (labelEl) labelEl.textContent = data.name;
+      });
+
+      // Handle peer joining
+      room.onPeerJoin((peerId) => {
+        peers.add(peerId);
+        updatePeerCount();
+        renderMessage('System', 'A teammate joined the room.', null, true, false);
+        sendProfile({ name: myName }, peerId);
+        if (localStream) {
+          room.addStream(localStream, peerId);
+        }
+      });
+
+      // Handle peer leaving
+      room.onPeerLeave((peerId) => {
+        peers.delete(peerId);
+        const leftName = peerNames.get(peerId) || 'A teammate';
+        peerNames.delete(peerId);
+        updatePeerCount();
+        removeVideoTile(peerId);
+        renderMessage('System', `${leftName} left the room.`, null, true, false);
+      });
+
+      // Handle incoming video/audio/screen streams
+      room.onPeerStream((stream, peerId) => {
+        const displayName = peerNames.get(peerId) || 'Teammate';
+        addVideoTile(peerId, stream, displayName, false);
+      });
+    }
+
+    /**
+     * Join Room Handler
+     */
+    joinForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      myName = nameInput.value.trim() || 'Guest';
+      const targetRoom = roomInput.value.trim();
+      const password = passwordInput.value;
+
+      if (!targetRoom) {
+        showToast('Please enter a room name.', 'error');
+        return;
+      }
+
+      localStorage.setItem('teamchat_display_name', myName);
+      enterRoom(targetRoom, password);
+    });
+
+    /**
+     * Quick Switch Room Handler
+     */
+    switchRoomForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const newRoom = switchRoomInput.value.trim();
+      if (!newRoom) return;
+      enterRoom(newRoom);
+      showToast(`Switched to room "${newRoom}"`, 'info');
+    });
+
+    /**
+     * Send Chat Message Handler
+     */
+    document.getElementById('chat-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('msg-input');
+      const text = input.value.trim();
+      if (!text || !sendChat) return;
+
+      sendChat({ sender: myName, text });
+      renderMessage(`${myName} (You)`, text);
+      input.value = '';
+    });
+
+    /**
+     * Enable Camera & Microphone
+     */
+    camBtn.addEventListener('click', async () => {
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        addVideoTile('me', localStream, `${myName} (You)`, true);
+        if (room) room.addStream(localStream);
+
+        camBtn.disabled = true;
+        camBtn.classList.replace('bg-blue-600', 'bg-emerald-600');
+        camBtn.classList.replace('hover:bg-blue-500', 'hover:bg-emerald-600');
+        camBtn.querySelector('span').textContent = 'Cam & Mic On';
+        showToast('Camera and microphone enabled.', 'success');
+      } catch (err) {
+        showToast('Could not access camera/mic. Make sure you are on HTTPS and grant permission.', 'error');
+        console.error(err);
+      }
+    });
+
+    /**
+     * Share Screen
+     */
+    screenBtn.addEventListener('click', async () => {
+      try {
+        const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        addVideoTile('my-screen', screenStream, `${myName}'s Screen`, true);
+        if (room) room.addStream(screenStream);
+
+        // Remove tile when user clicks browser "Stop sharing" button
+        screenStream.getVideoTracks()[0].addEventListener('ended', () => {
+          removeVideoTile('my-screen');
+          showToast('Screen sharing stopped.', 'info');
+        });
+      } catch (err) {
+        if (err.name !== 'NotAllowedError') {
+          showToast('Could not start screen sharing.', 'error');
+        }
+      }
+    });
+
+    /**
+     * Copy Invite Link (uses document.execCommand for iFrame compatibility)
+     */
+    copyLinkBtn.addEventListener('click', () => {
+      const baseUrl = window.location.href.split('#')[0];
+      const url = currentRoomName ? `${baseUrl}#${encodeURIComponent(currentRoomName)}` : baseUrl;
+      const tempInput = document.createElement('input');
+      tempInput.value = url;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      try {
+        document.execCommand('copy');
+        showToast('Invite link copied to clipboard!', 'success');
+      } catch (err) {
+        showToast('Could not copy link automatically.', 'error');
+      }
+      document.body.removeChild(tempInput);
+    });
+
+    /**
+     * Clear Local Chat History
+     */
+    clearChatBtn.addEventListener('click', () => {
+      localStorage.removeItem(getStorageKey());
+      messagesDiv.innerHTML = '';
+      renderMessage('System', 'Local chat history cleared.', null, true, false);
+      showToast('Saved chat history cleared.', 'info');
+    });
+
+    /**
+     * Toggle Chat Panel on Mobile
+     */
+    toggleChatBtn.addEventListener('click', () => {
+      chatPanel.classList.toggle('hidden');
+    });
+
+    /**
+     * Leave Room (resets UI in-place without reloading the page)
+     */
+    leaveBtn.addEventListener('click', () => {
+      if (localStream) {
+        localStream.getTracks().forEach((track) => track.stop());
+        localStream = null;
+      }
+      if (room) {
+        room.leave();
+        room = null;
+      }
+      if (localChannel) {
+        localChannel.close();
+        localChannel = null;
+      }
+      sendChat = null;
+      sendProfile = null;
+      peers.clear();
+      peerNames.clear();
+      updatePeerCount();
+
+      // Reset video grid and chat UI
+      videosDiv.innerHTML = '';
+      updateVideoLayout();
+      messagesDiv.innerHTML = '';
+
+      // Reset camera button state
+      camBtn.disabled = false;
+      camBtn.classList.remove('bg-emerald-600', 'hover:bg-emerald-600');
+      camBtn.classList.add('bg-blue-600', 'hover:bg-blue-500');
+      camBtn.querySelector('span').textContent = 'Enable Cam & Mic';
+
+      // Switch back to the join screen
+      app.classList.add('hidden');
+      joinScreen.classList.remove('hidden');
+      showToast('You left the room.', 'info');
+    });
+  </script>
+</body>
+</html>
