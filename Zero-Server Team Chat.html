@@ -238,11 +238,27 @@
   <!-- Application Logic using Trystero (BitTorrent public signaling relays) + BroadcastChannel fallback -->
   <script type="module">
     let joinRoom = null;
-    try {
-      const trystero = await import('https://esm.sh/trystero/torrent');
-      joinRoom = trystero.joinRoom;
-    } catch (err) {
-      console.warn('Trystero CDN could not be loaded. Falling back to local multi-tab chat.', err);
+    const cdnUrls = [
+      'https://esm.sh/trystero/torrent',
+      'https://cdn.jsdelivr.net/npm/trystero@0.20.0/torrent/+esm',
+      'https://unpkg.com/trystero@0.20.0/src/torrent.js'
+    ];
+
+    for (const url of cdnUrls) {
+      try {
+        const trystero = await import(url);
+        if (typeof trystero.joinRoom === 'function') {
+          joinRoom = trystero.joinRoom;
+          console.info('Loaded Trystero from:', url);
+          break;
+        }
+      } catch (err) {
+        console.warn('Could not load Trystero from', url, err);
+      }
+    }
+
+    if (!joinRoom) {
+      console.warn('All Trystero CDNs failed to load. Falling back to local multi-tab chat.');
     }
 
     // DOM Elements
