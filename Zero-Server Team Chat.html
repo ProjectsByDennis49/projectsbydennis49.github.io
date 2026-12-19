@@ -261,6 +261,8 @@
     let activePassword = '';
     let activeScopeKey = '';
     let sessionEnded = false;
+    let ownerPresentInRoom = false;
+    let joinValidationTimer = null;
     const peers = new Set();
     const peerNames = new Map();
     const seenMsgIds = new Set();
@@ -429,6 +431,10 @@
      * Disconnect active MQTT and BroadcastChannel connections
      */
     function disconnectRoomTransports() {
+      if (joinValidationTimer) {
+        clearTimeout(joinValidationTimer);
+        joinValidationTimer = null;
+      }
       if (mqttClient) {
         try { mqttClient.end(true); } catch (err) { console.warn(err); }
         mqttClient = null;
@@ -458,6 +464,7 @@
       activePassword = password;
       activeScopeKey = scopeKey;
       sessionEnded = false;
+      ownerPresentInRoom = Boolean(isVerifiedOwner);
       peers.clear();
       peerNames.clear();
       seenMsgIds.clear();
@@ -477,7 +484,7 @@
         'System',
         isVerifiedOwner
           ? `Started meeting code "${roomName}" as Owner. Share only this code with teammates.`
-          : `Joined meeting code "${roomName}". Waiting for peers...`,
+          : `Checking for active owner in meeting "${roomName}"...`,
         null,
         true,
         false
@@ -486,6 +493,18 @@
       const topicPrefix = `zero-server-team-chat-2026/${scopeKey}`;
       const chatTopic = `${topicPrefix}/chat`;
       const presenceTopic = `${topicPrefix}/presence`;
+
+      function rejectNonOwnerWithoutHost(reasonText) {
+        if (isVerifiedOwner || sessionEnded) return;
+        sessionEnded = true;
+        messagesDiv.innerHTML = '';
+        if (chatPanel) chatPanel.classList.add('hidden');
+        showToast(reasonText || 'Non-owners cannot join a meeting unless the owner is in it.', 'error');
+        disconnectRoomTransports();
+        setTimeout(() => {
+          resetToJoinScreen(false);
+        }, 350);
+      }
 
       function handleRoomEnded(reasonText) {
         if (sessionEnded) return;
@@ -521,6 +540,13 @@
             const wasNew = !peers.has(msg.senderId);
             peers.add(msg.senderId);
             if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
+            if (msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
+              ownerPresentInRoom = true;
+              if (joinValidationTimer) {
+                clearTimeout(joinValidationTimer);
+                joinValidationTimer = null;
+              }
+            }
             updatePeerCount();
             if (wasNew) {
               renderMessage('System', `${msg.senderName || 'Someone'} joined the room.`, null, true, false);
@@ -529,14 +555,27 @@
           } else if (msg.type === 'ack') {
             peers.add(msg.senderId);
             if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
+            if (msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
+              ownerPresentInRoom = true;
+              if (joinValidationTimer) {
+                clearTimeout(joinValidationTimer);
+                joinValidationTimer = null;
+              }
+            }
             updatePeerCount();
           } else if (msg.type === 'leave') {
             const leftName = msg.senderName || peerNames.get(msg.senderId) || 'Someone';
+            const wasOwner = msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID;
             peers.delete(msg.senderId);
             peerNames.delete(msg.senderId);
             updatePeerCount();
             renderMessage('System', `${leftName} left the room.`, null, true, false);
+            if (wasOwner && !isVerifiedOwner) {
+              ownerPresentInRoom = false;
+              rejectNonOwnerWithoutHost('The owner left the meeting. Non-owners cannot stay without the owner.');
+            }
           } else if (msg.type === 'chat' && typeof msg.text === 'string') {
+            if (!isVerifiedOwner && !ownerPresentInRoom) return;
             const senderLabel = msg.senderName || 'Peer';
             renderMessage(senderLabel, msg.text, msg.timestamp, false, true);
           }
@@ -551,6 +590,8 @@
           type,
           senderId: myClientId,
           senderName: myName,
+          isOwner: Boolean(isVerifiedOwner),
+          ownerToken: isVerifiedOwner ? VALID_OWNER_ID : null,
           timestamp: Date.now()
         };
         const serialized = JSON.stringify(packet);
@@ -574,6 +615,10 @@
 
       sendChat = ({ sender, text }) => {
         if (sessionEnded) return;
+        if (!isVerifiedOwner && !ownerPresentInRoom) {
+          showToast('Waiting for the owner in this meeting before messages can be sent.', 'error');
+          return;
+        }
         const packet = {
           id: `${myClientId}-msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           type: 'chat',
@@ -647,6 +692,15 @@
       }
 
       publishPresence('join');
+
+      // For non-owners, verify that an active owner is actually present in the room
+      if (!isVerifiedOwner) {
+        joinValidationTimer = setTimeout(() => {
+          if (!ownerPresentInRoom && !sessionEnded) {
+            rejectNonOwnerWithoutHost('No active owner is in this meeting. Non-owners can only join when the owner is present.');
+          }
+        }, 1600);
+      }
     }
 
     /**
@@ -835,8 +889,28 @@
      * Reset application state back to the join screen
      */
     function resetToJoinScreen(notifyLeave = true) {
+      if (notifyLeave && currentRoomName && !sessionEnded) {
+        const leavePacket = {
+          id: `${myClientId}-leave-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type: 'leave',
+          senderId: myClientId,
+          senderName: myName,
+          isOwner: Boolean(isVerifiedOwner),
+          ownerToken: isVerifiedOwner ? VALID_OWNER_ID : null,
+          timestamp: Date.now()
+        };
+        const serialized = JSON.stringify(leavePacket);
+        if (localChannel) {
+          try { localChannel.postMessage(serialized); } catch (err) { console.warn(err); }
+        }
+        if (mqttClient && mqttClient.connected) {
+          const scope = activeScopeKey || 'default';
+          mqttClient.publish(`zero-server-team-chat-2026/${scope}/presence`, serialized);
+        }
+      }
       disconnectRoomTransports();
       isVerifiedOwner = false;
+      ownerPresentInRoom = false;
       ownerIdInput.value = '';
       currentRoomName = '';
       activeScopeKey = '';
