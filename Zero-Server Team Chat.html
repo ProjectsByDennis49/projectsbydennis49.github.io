@@ -8,6 +8,8 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Load Inter font -->
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Load MQTT.js for reliable cross-device real-time room chat over WebSockets -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <style>
     body {
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -259,8 +261,8 @@
 
     if (!joinRoom) {
       console.warn('All Trystero CDNs failed to load. Falling back to local multi-tab chat.');
-    }
-
+  <!-- Application Logic using MQTT over WebSockets (cross-device) + BroadcastChannel fallback -->
+  <script>
     // DOM Elements
     const joinScreen = document.getElementById('join-screen');
     const joinForm = document.getElementById('join-form');
@@ -286,16 +288,16 @@
     const switchRoomInput = document.getElementById('switch-room-input');
 
     // App State
-    let room = null;
+    let mqttClient = null;
     let localChannel = null;
     let sendChat = null;
-    let sendProfile = null;
     let myName = 'Guest';
+    let myClientId = 'user_' + Math.random().toString(36).slice(2, 10);
     let currentRoomName = '';
     let localStream = null;
     const peers = new Set();
     const peerNames = new Map();
-
+    const seenMsgIds = new Set();
     // Auto-fill room name from URL hash safely if present (e.g., #team-alpha)
     try {
       if (window.location.hash && window.location.hash.length > 1) {
@@ -337,16 +339,146 @@
     }
 
     /**
-     * Shows or hides the empty state placeholder depending on active video tiles
+     * Connects to a real-time room via MQTT WebSockets + local BroadcastChannel
      */
-    function updateVideoLayout() {
-      const hasVideos = videosDiv.children.length > 0;
-      if (hasVideos) {
-        emptyVideoState.classList.add('hidden');
-        videosDiv.classList.remove('hidden');
-      } else {
-        emptyVideoState.classList.remove('hidden');
-        videosDiv.classList.add('hidden');
+    function enterRoom(roomName, password = '') {
+      // Cleanly disconnect any existing room first
+      if (mqttClient) {
+        try { mqttClient.end(true); } catch (err) { console.warn(err); }
+        mqttClient = null;
+      }
+      if (localChannel) {
+        try { localChannel.close(); } catch (err) { console.warn(err); }
+        localChannel = null;
+      }
+      sendChat = null;
+      peers.clear();
+      peerNames.clear();
+      seenMsgIds.clear();
+      updatePeerCount();
+
+      // Clear previous room's videos and chat UI
+      videosDiv.innerHTML = '';
+      if (localStream) {
+        addVideoTile('me', localStream, `${myName} (You)`, true);
+      }
+      updateVideoLayout();
+      messagesDiv.innerHTML = '';
+
+      currentRoomName = roomName;
+      roomTitle.textContent = currentRoomName;
+      switchRoomInput.value = '';
+
+      // Ensure app and chat panel are visible
+      joinScreen.classList.add('hidden');
+      app.classList.remove('hidden');
+      chatPanel.classList.remove('hidden');
+
+      // Load any locally saved chat history for this specific room
+      loadSavedHistory();
+      renderMessage('System', `Joined room "${currentRoomName}".`, null, true, false);
+
+      // Unique topic for this room (includes optional password so only matching passwords see messages)
+      const roomSlug = roomName.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+      const passTag = password ? `_${btoa(password).replace(/=+$/, '')}` : '';
+      const topic = `zero-server-team-chat-2026/${roomSlug}${passTag}`;
+
+      // 1) Local multi-tab channel (instant between tabs on the same device)
+      if ('BroadcastChannel' in window) {
+        try {
+          localChannel = new BroadcastChannel(`teamchat_${roomSlug}${passTag}`);
+          localChannel.onmessage = (event) => {
+            const msg = event.data;
+            if (msg && msg.type === 'chat' && !seenMsgIds.has(msg.id)) {
+              seenMsgIds.add(msg.id);
+              renderMessage(msg.sender, msg.text);
+            }
+          };
+        } catch (err) {
+          console.warn('BroadcastChannel unavailable:', err);
+        }
+      }
+
+      // Unified send helper that sends via MQTT (cross-device) AND BroadcastChannel (same-device tabs)
+      const localSend = (payload) => {
+        if (localChannel) {
+          try {
+            localChannel.postMessage({ type: 'chat', ...payload });
+          } catch (err) {
+            console.warn(err);
+          }
+        }
+      };
+
+      sendChat = (payload) => {
+        const msgId = payload.id || `${myClientId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        seenMsgIds.add(msgId);
+        const packet = { ...payload, id: msgId, clientId: myClientId, type: 'chat' };
+        localSend(packet);
+        if (mqttClient && mqttClient.connected) {
+          try {
+            mqttClient.publish(topic, JSON.stringify(packet));
+          } catch (err) {
+            console.warn('MQTT publish error:', err);
+          }
+        }
+      };
+
+      // 2) Connect to public MQTT WebSocket broker for cross-device real-time chat
+      if (typeof window.mqtt === 'undefined') {
+        renderMessage('System', 'Running in local tab mode (MQTT library did not load).', null, true, false);
+        return;
+      }
+
+      try {
+        mqttClient = window.mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+          clientId: myClientId,
+          clean: true,
+          reconnectPeriod: 3000
+        });
+
+        mqttClient.on('connect', () => {
+          mqttClient.subscribe(topic, (err) => {
+            if (!err) {
+              renderMessage('System', 'Connected to live cross-device chat!', null, true, false);
+              // Announce presence
+              mqttClient.publish(topic, JSON.stringify({
+                type: 'join',
+                clientId: myClientId,
+                sender: myName
+              }));
+            }
+          });
+        });
+
+        mqttClient.on('message', (receivedTopic, rawMessage) => {
+          if (receivedTopic !== topic) return;
+          try {
+            const msg = JSON.parse(rawMessage.toString());
+            if (!msg || msg.clientId === myClientId) return;
+
+            if (msg.type === 'join') {
+              peers.add(msg.clientId);
+              peerNames.set(msg.clientId, msg.sender || 'Teammate');
+              updatePeerCount();
+              renderMessage('System', `${msg.sender || 'Someone'} joined the room.`, null, true, false);
+            } else if (msg.type === 'chat' && !seenMsgIds.has(msg.id)) {
+              seenMsgIds.add(msg.id);
+              peers.add(msg.clientId);
+              updatePeerCount();
+              renderMessage(msg.sender, msg.text);
+            }
+          } catch (err) {
+            console.warn('Invalid incoming message:', err);
+          }
+        });
+
+        mqttClient.on('error', (err) => {
+          console.warn('MQTT error:', err);
+        });
+      } catch (err) {
+        console.error('Could not start MQTT client:', err);
+        renderMessage('System', 'Running in local tab mode (could not connect to live relay).', null, true, false);
       }
     }
 
@@ -734,18 +866,18 @@
         localStream.getTracks().forEach((track) => track.stop());
         localStream = null;
       }
-      if (room) {
-        room.leave();
-        room = null;
+      if (mqttClient) {
+        try { mqttClient.end(true); } catch (err) { console.warn(err); }
+        mqttClient = null;
       }
       if (localChannel) {
         localChannel.close();
         localChannel = null;
       }
       sendChat = null;
-      sendProfile = null;
       peers.clear();
       peerNames.clear();
+      seenMsgIds.clear();
       updatePeerCount();
 
       // Reset video grid and chat UI
