@@ -236,31 +236,7 @@
       </form>
     </aside>
   </div>
-  <!-- Application Logic using Trystero (BitTorrent/Nostr public signaling relays) + BroadcastChannel fallback -->
-  <script type="module">
-    let joinRoom = null;
-    const cdnUrls = [
-      'https://esm.sh/trystero@0.20.0/nostr',
-      'https://esm.sh/trystero@0.20.0/torrent',
-      'https://cdn.jsdelivr.net/npm/trystero@0.20.0/nostr/+esm',
-      'https://cdn.jsdelivr.net/npm/trystero@0.20.0/torrent/+esm'
-    ];
 
-    for (const url of cdnUrls) {
-      try {
-        const trystero = await import(url);
-        if (typeof trystero.joinRoom === 'function') {
-          joinRoom = trystero.joinRoom;
-          console.info('Loaded Trystero from:', url);
-          break;
-        }
-      } catch (err) {
-        console.warn('Could not load Trystero from', url, err);
-      }
-    }
-
-    if (!joinRoom) {
-      console.warn('All Trystero CDNs failed to load. Falling back to local multi-tab chat.');
   <!-- Application Logic using MQTT over WebSockets (cross-device) + BroadcastChannel fallback -->
   <script>
     // DOM Elements
@@ -336,6 +312,15 @@
     function updatePeerCount() {
       const count = peers.size + 1;
       peerCountEl.textContent = `${count} online`;
+    }
+
+    /**
+     * Shows or hides the empty video state placeholder based on active video tiles
+     */
+    function updateVideoLayout() {
+      const hasVideos = videosDiv.children.length > 0;
+      emptyVideoState.classList.toggle('hidden', hasVideos);
+      videosDiv.classList.toggle('hidden', !hasVideos);
     }
 
     /**
@@ -596,146 +581,6 @@
       const tile = document.getElementById(`tile-${id}`);
       if (tile) tile.remove();
       updateVideoLayout();
-    }
-
-    /**
-     * Connects to a Trystero room and updates the UI
-     */
-    function enterRoom(roomName, password = '') {
-      // Cleanly disconnect any existing room first
-      if (room) {
-        try { room.leave(); } catch (err) { console.warn(err); }
-        room = null;
-      }
-      if (localChannel) {
-        try { localChannel.close(); } catch (err) { console.warn(err); }
-        localChannel = null;
-      }
-      sendChat = null;
-      sendProfile = null;
-      peers.clear();
-      peerNames.clear();
-      updatePeerCount();
-
-      // Clear previous room's videos and chat UI
-      videosDiv.innerHTML = '';
-      if (localStream) {
-        addVideoTile('me', localStream, `${myName} (You)`, true);
-      }
-      updateVideoLayout();
-      messagesDiv.innerHTML = '';
-
-      currentRoomName = roomName;
-      roomTitle.textContent = currentRoomName;
-      switchRoomInput.value = '';
-
-      // Ensure app and chat panel are visible
-      joinScreen.classList.add('hidden');
-      app.classList.remove('hidden');
-      chatPanel.classList.remove('hidden');
-
-      // Load any locally saved chat history for this specific room
-      loadSavedHistory();
-      renderMessage('System', `Joined room "${currentRoomName}". Waiting for peers...`, null, true, false);
-
-      // 1) Local multi-tab channel (works even without internet or if trackers are blocked)
-      if ('BroadcastChannel' in window) {
-        try {
-          localChannel = new BroadcastChannel(`teamchat_${currentRoomName.toLowerCase()}`);
-          localChannel.onmessage = (event) => {
-            const msg = event.data;
-            if (msg && msg.type === 'chat') {
-              renderMessage(msg.sender, msg.text);
-            }
-          };
-        } catch (err) {
-          console.warn('BroadcastChannel unavailable:', err);
-        }
-      }
-
-      // Unified send helper that sends via Trystero (if connected) AND local BroadcastChannel
-      const localSend = (payload) => {
-        if (localChannel) {
-          try {
-            localChannel.postMessage({ type: 'chat', ...payload });
-          } catch (err) {
-            console.warn(err);
-          }
-        }
-      };
-
-      // Default sendChat to localSend so chatting never silently fails
-      sendChat = localSend;
-
-      // 2) Configure Trystero room for cross-device P2P over the internet
-      if (!joinRoom) {
-        renderMessage('System', 'Running in local tab mode (cross-device P2P library did not load).', null, true, false);
-        return;
-      }
-
-      const config = { appId: 'zero-server-team-chat-app-v1' };
-      if (password) {
-        config.password = password;
-      }
-
-      try {
-        room = joinRoom(config, currentRoomName);
-      } catch (err) {
-        showToast('Could not connect to P2P relay. Using local tab chat.', 'error');
-        console.error(err);
-        return;
-      }
-
-      // If camera was already on, share it in the new room
-      if (localStream) {
-        room.addStream(localStream);
-      }
-
-      // Setup chat message action
-      const [sendChatAction, getChatAction] = room.makeAction('chat');
-      sendChat = (payload) => {
-        localSend(payload);
-        try { sendChatAction(payload); } catch (err) { console.warn(err); }
-      };
-      getChatAction((data) => {
-        renderMessage(data.sender, data.text);
-      });
-
-      // Setup profile action so peers know each other's display names
-      const [sendProfileAction, getProfileAction] = room.makeAction('profile');
-      sendProfile = sendProfileAction;
-      getProfileAction((data, peerId) => {
-        peerNames.set(peerId, data.name);
-        const labelEl = document.getElementById(`label-${peerId}`);
-        if (labelEl) labelEl.textContent = data.name;
-      });
-
-      // Handle peer joining
-      room.onPeerJoin((peerId) => {
-        peers.add(peerId);
-        updatePeerCount();
-        renderMessage('System', 'A teammate joined the room.', null, true, false);
-        sendProfile({ name: myName }, peerId);
-        if (localStream) {
-          room.addStream(localStream, peerId);
-        }
-      });
-
-      // Handle peer leaving
-      room.onPeerLeave((peerId) => {
-        peers.delete(peerId);
-        const leftName = peerNames.get(peerId) || 'A teammate';
-        peerNames.delete(peerId);
-        updatePeerCount();
-        removeVideoTile(peerId);
-        renderMessage('System', `${leftName} left the room.`, null, true, false);
-      });
-
-      // Handle incoming video/audio/screen streams
-      room.onPeerStream((stream, peerId) => {
-        const displayName = peerNames.get(peerId) || 'Teammate';
-        addVideoTile(peerId, stream, displayName, false);
-      });
     }
 
     /**
