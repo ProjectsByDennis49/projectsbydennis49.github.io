@@ -280,7 +280,32 @@
     const peers = new Set();
     const peerNames = new Map();
     const seenMsgIds = new Set();
-// ... existing code ... -->
+
+    // Toggle between Join Meeting and Create Meeting (Owner) modes
+    function setJoinMode(createMode) {
+      isCreateMode = Boolean(createMode);
+      if (isCreateMode) {
+        modeCreateBtn.className = 'py-2 px-3 rounded-lg text-xs font-semibold bg-[#0b1622] text-[#f1f0ec] transition cursor-pointer';
+        modeJoinBtn.className = 'py-2 px-3 rounded-lg text-xs font-semibold editorial-subtitle hover:text-[#0b1622] transition cursor-pointer';
+        ownerIdGroup.classList.remove('hidden');
+        ownerIdInput.required = true;
+        roomLabel.textContent = 'New Meeting Code';
+        roomInput.placeholder = 'Create a meeting code (e.g., team-alpha-123)';
+        joinBtn.textContent = 'Create Meeting';
+      } else {
+        modeJoinBtn.className = 'py-2 px-3 rounded-lg text-xs font-semibold bg-[#0b1622] text-[#f1f0ec] transition cursor-pointer';
+        modeCreateBtn.className = 'py-2 px-3 rounded-lg text-xs font-semibold editorial-subtitle hover:text-[#0b1622] transition cursor-pointer';
+        ownerIdGroup.classList.add('hidden');
+        ownerIdInput.required = false;
+        roomLabel.textContent = 'Meeting Code';
+        roomInput.placeholder = 'Enter active meeting code (e.g., team-alpha-123)';
+        joinBtn.textContent = 'Join Meeting';
+      }
+    }
+
+    modeJoinBtn.addEventListener('click', () => setJoinMode(false));
+    modeCreateBtn.addEventListener('click', () => setJoinMode(true));
+
     function disconnectRoomTransports() {
       if (joinValidationTimer) {
         clearTimeout(joinValidationTimer);
@@ -304,7 +329,117 @@
       }
       sendChat = null;
     }
-// ... existing code ... -->
+
+    function showToast(text, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const color = type === 'error'
+        ? 'bg-red-700 text-[#f1f0ec]'
+        : type === 'success'
+        ? 'bg-emerald-700 text-[#f1f0ec]'
+        : 'bg-[#0b1622] text-[#f1f0ec]';
+      el.className = `${color} px-4 py-2.5 rounded-xl text-xs font-medium shadow-md pointer-events-auto transition-opacity duration-300`;
+      el.textContent = text;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 300);
+      }, 3200);
+    }
+
+    function updatePeerCount() {
+      peerCountEl.textContent = `${peers.size + 1} online`;
+    }
+
+    function renderMessage(sender, text, timeStr, isSystem = false, isMe = false) {
+      const wrap = document.createElement('div');
+      if (isSystem) {
+        wrap.className = 'text-center text-xs editorial-subtitle py-1';
+        wrap.textContent = text;
+      } else {
+        wrap.className = `flex flex-col ${isMe ? 'items-end' : 'items-start'}`;
+        const meta = document.createElement('span');
+        meta.className = 'text-[11px] editorial-subtitle mb-1 px-1';
+        meta.textContent = `${sender}${isMe ? ' (You)' : ''} • ${timeStr || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        const bubble = document.createElement('div');
+        bubble.className = isMe
+          ? 'bg-[#0b1622] text-[#f1f0ec] px-4 py-2.5 rounded-2xl rounded-br-sm max-w-[80%] text-sm break-words'
+          : 'bg-[#f7f6f2] border border-[#dedcd6] text-[#0b1622] px-4 py-2.5 rounded-2xl rounded-bl-sm max-w-[80%] text-sm break-words';
+        bubble.textContent = text;
+        wrap.appendChild(meta);
+        wrap.appendChild(bubble);
+      }
+      messagesDiv.appendChild(wrap);
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    function getHistoryKey() {
+      return `teamchat_history_${activeScopeKey}`;
+    }
+
+    function getRetiredKey(roomName) {
+      return `teamchat_retired_${roomName.toLowerCase()}`;
+    }
+
+    function loadHistory() {
+      try {
+        const raw = localStorage.getItem(getHistoryKey());
+        if (!raw) return;
+        const items = JSON.parse(raw);
+        if (Array.isArray(items)) {
+          items.forEach((m) => renderMessage(m.sender, m.text, m.time, false, m.senderId === myClientId));
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    function saveHistoryItem(item) {
+      try {
+        const raw = localStorage.getItem(getHistoryKey());
+        const items = raw ? JSON.parse(raw) : [];
+        items.push(item);
+        if (items.length > 200) items.splice(0, items.length - 200);
+        localStorage.setItem(getHistoryKey(), JSON.stringify(items));
+      } catch (e) { /* ignore */ }
+    }
+
+    function rejectNonOwnerWithoutHost(reason) {
+      sessionEnded = true;
+      disconnectRoomTransports();
+      messagesDiv.innerHTML = '';
+      app.classList.add('hidden');
+      joinScreen.classList.remove('hidden');
+      showToast(reason, 'error');
+    }
+
+    function handleMeetingEnded(roomName) {
+      sessionEnded = true;
+      try { localStorage.setItem(getRetiredKey(roomName), '1'); } catch (e) {}
+      try { localStorage.removeItem(getHistoryKey()); } catch (e) {}
+      disconnectRoomTransports();
+      messagesDiv.innerHTML = '';
+      app.classList.add('hidden');
+      joinScreen.classList.remove('hidden');
+      isVerifiedOwner = false;
+      ownerPresentInRoom = false;
+      lastOwnerHeartbeat = 0;
+      ownerIdInput.value = '';
+      currentRoomName = '';
+      showToast('The owner ended this meeting. The chat has been closed and the code retired.', 'error');
+    }
+
+    function enterRoom(roomName, password = '') {
+      if (localStorage.getItem(getRetiredKey(roomName)) === '1') {
+        showToast('That meeting code has been ended and can no longer be used.', 'error');
+        return;
+      }
+
+      disconnectRoomTransports();
+
+      currentRoomName = roomName;
+      activePassword = password || '';
+      activeScopeKey = `${roomName.toLowerCase()}__${activePassword}`;
+      const topic = `zero-server-teamchat/v1/${encodeURIComponent(activeScopeKey)}`;
+
       sessionEnded = false;
       ownerPresentInRoom = Boolean(isVerifiedOwner);
       lastOwnerHeartbeat = isVerifiedOwner ? Date.now() : 0;
@@ -312,67 +447,162 @@
       peerNames.clear();
       seenMsgIds.clear();
       messagesDiv.innerHTML = '';
-// ... existing code ... -->
-          if (msg.type === 'join') {
-            const wasNew = !peers.has(msg.senderId);
-            peers.add(msg.senderId);
-            if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
-            if (msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
-              ownerPresentInRoom = true;
-              lastOwnerHeartbeat = Date.now();
-              if (joinValidationTimer) {
-                clearTimeout(joinValidationTimer);
-                joinValidationTimer = null;
-              }
+
+      roomTitle.textContent = roomName;
+      updatePeerCount();
+
+      // Show/hide owner-only controls
+      if (isVerifiedOwner) {
+        roleBadge.classList.remove('hidden');
+        endMeetingBtn.classList.remove('hidden');
+        switchRoomForm.classList.remove('hidden');
+        switchRoomForm.classList.add('flex');
+      } else {
+        roleBadge.classList.add('hidden');
+        endMeetingBtn.classList.add('hidden');
+        switchRoomForm.classList.add('hidden');
+        switchRoomForm.classList.remove('flex');
+      }
+
+      joinScreen.classList.add('hidden');
+      app.classList.remove('hidden');
+
+      loadHistory();
+      renderMessage('System', `Joined room "${roomName}".`, null, true, false);
+
+      function publishPayload(payload) {
+        const str = JSON.stringify(payload);
+        if (mqttClient && mqttClient.connected) {
+          mqttClient.publish(topic, str);
+        }
+        if (localChannel) {
+          try { localChannel.postMessage(payload); } catch (e) {}
+        }
+      }
+
+      function publishPresence(type) {
+        publishPayload({
+          type,
+          senderId: myClientId,
+          senderName: myName,
+          isOwner: isVerifiedOwner,
+          ownerToken: isVerifiedOwner ? VALID_OWNER_ID : ''
+        });
+      }
+
+      sendChat = (text) => {
+        const msgId = `${myClientId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        seenMsgIds.add(msgId);
+        renderMessage(myName, text, time, false, true);
+        saveHistoryItem({ sender: myName, senderId: myClientId, text, time });
+        publishPayload({
+          type: 'chat',
+          id: msgId,
+          senderId: myClientId,
+          senderName: myName,
+          text,
+          time
+        });
+      };
+
+      function handleIncoming(msg) {
+        if (!msg || typeof msg !== 'object' || sessionEnded) return;
+        if (msg.senderId === myClientId) return;
+
+        if (msg.type === 'end_meeting' && msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
+          handleMeetingEnded(currentRoomName);
+          return;
+        }
+
+        if (msg.type === 'join') {
+          const wasNew = !peers.has(msg.senderId);
+          peers.add(msg.senderId);
+          if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
+          if (msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
+            ownerPresentInRoom = true;
+            lastOwnerHeartbeat = Date.now();
+            if (joinValidationTimer) {
+              clearTimeout(joinValidationTimer);
+              joinValidationTimer = null;
             }
-            updatePeerCount();
-            if (wasNew) {
-              renderMessage('System', `${msg.senderName || 'Someone'} joined the room.`, null, true, false);
-              publishPresence('ack');
+          }
+          updatePeerCount();
+          if (wasNew) {
+            renderMessage('System', `${msg.senderName || 'Someone'} joined the room.`, null, true, false);
+            publishPresence('ack');
+          }
+        } else if (msg.type === 'ack' || msg.type === 'owner_heartbeat') {
+          peers.add(msg.senderId);
+          if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
+          if (msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
+            ownerPresentInRoom = true;
+            lastOwnerHeartbeat = Date.now();
+            if (joinValidationTimer) {
+              clearTimeout(joinValidationTimer);
+              joinValidationTimer = null;
             }
-          } else if (msg.type === 'ack' || msg.type === 'owner_heartbeat') {
-            peers.add(msg.senderId);
-            if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
-            if (msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
-              ownerPresentInRoom = true;
-              lastOwnerHeartbeat = Date.now();
-              if (joinValidationTimer) {
-                clearTimeout(joinValidationTimer);
-                joinValidationTimer = null;
-              }
-            }
-            updatePeerCount();
-          } else if (msg.type === 'leave') {
-            const leftName = msg.senderName || peerNames.get(msg.senderId) || 'Someone';
-            const wasOwner = msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID;
-            peers.delete(msg.senderId);
-            peerNames.delete(msg.senderId);
-            updatePeerCount();
-            renderMessage('System', `${leftName} left the room.`, null, true, false);
-            if (wasOwner && !isVerifiedOwner) {
-              ownerPresentInRoom = false;
-              rejectNonOwnerWithoutHost('The owner left the meeting. Closing the team chat for everyone.');
-            }
-          } else if (msg.type === 'chat' && typeof msg.text === 'string') {
-// ... existing code ... -->
+          }
+          updatePeerCount();
+        } else if (msg.type === 'leave') {
+          const leftName = msg.senderName || peerNames.get(msg.senderId) || 'Someone';
+          const wasOwner = msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID;
+          peers.delete(msg.senderId);
+          peerNames.delete(msg.senderId);
+          updatePeerCount();
+          renderMessage('System', `${leftName} left the room.`, null, true, false);
+          if (wasOwner && !isVerifiedOwner) {
+            ownerPresentInRoom = false;
+            rejectNonOwnerWithoutHost('The owner left the meeting. Closing the team chat for everyone.');
+          }
+        } else if (msg.type === 'chat' && typeof msg.text === 'string') {
+          if (msg.id && seenMsgIds.has(msg.id)) return;
+          if (msg.id) seenMsgIds.add(msg.id);
+          renderMessage(msg.senderName || 'Guest', msg.text, msg.time, false, false);
+          saveHistoryItem({ sender: msg.senderName || 'Guest', senderId: msg.senderId, text: msg.text, time: msg.time });
+        }
+      }
+
+      // Same-device tab sync
+      try {
+        localChannel = new BroadcastChannel(topic);
+        localChannel.onmessage = (e) => handleIncoming(e.data);
+      } catch (e) {}
+
+      // Cross-device MQTT over WebSockets
+      if (typeof mqtt !== 'undefined') {
+        try {
+          mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+            clientId: `${myClientId}_${Math.random().toString(36).slice(2, 6)}`,
+            reconnectPeriod: 3000
+          });
+          mqttClient.on('connect', () => {
+            mqttClient.subscribe(topic, () => {
+              publishPresence('join');
+            });
+          });
+          mqttClient.on('message', (_t, payload) => {
+            try { handleIncoming(JSON.parse(payload.toString())); } catch (e) {}
+          });
+        } catch (err) {
+          showToast('Running in local tab mode.', 'info');
+        }
+      }
+
       publishPresence('join');
 
-      // Owner broadcasts a continuous heartbeat every 3 seconds so everyone knows the owner is still online
+      // Owner broadcasts a continuous heartbeat every 3 seconds
       if (isVerifiedOwner) {
         ownerHeartbeatInterval = setInterval(() => {
-          if (!sessionEnded) {
-            publishPresence('owner_heartbeat');
-          }
+          if (!sessionEnded) publishPresence('owner_heartbeat');
         }, 3000);
       } else {
-        // Non-owners verify that an active owner is actually present on join
         joinValidationTimer = setTimeout(() => {
           if (!ownerPresentInRoom && !sessionEnded) {
             rejectNonOwnerWithoutHost('No active owner is in this meeting. Non-owners can only join when the owner is present.');
           }
-        }, 1600);
+        }, 2500);
 
-        // Non-owners constantly check that the owner's heartbeat is still active (closes if silent > 9s)
         ownerWatchdogInterval = setInterval(() => {
           if (sessionEnded) return;
           if (ownerPresentInRoom && Date.now() - lastOwnerHeartbeat > 9000) {
@@ -381,12 +611,116 @@
           }
         }, 2000);
       }
+
+      // Expose end-meeting and leave helpers for buttons
+      window._currentPublishPayload = publishPayload;
+      window._currentPublishPresence = publishPresence;
     }
-// ... existing code ... -->
+
+    // Join form submission
+    joinForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = (nameInput.value || '').trim();
+      const room = (roomInput.value || '').trim();
+      const pwd = (passwordInput.value || '').trim();
+      if (!room) return;
+
+      myName = name || 'Guest';
+
+      if (isCreateMode) {
+        const enteredId = (ownerIdInput.value || '').trim();
+        if (enteredId !== VALID_OWNER_ID) {
+          showToast("Invalid Owner's ID. Only the owner can create a meeting.", 'error');
+          return;
+        }
+        isVerifiedOwner = true;
+      } else {
+        isVerifiedOwner = false;
+      }
+
+      enterRoom(room, pwd);
+    });
+
+    // Chat form submission
+    document.getElementById('chat-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('msg-input');
+      const text = input.value.trim();
+      if (!text || !sendChat) return;
+      sendChat(text);
+      input.value = '';
+    });
+
+    // Owner quick-switch room
+    switchRoomForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!isVerifiedOwner) return;
+      const newRoom = switchRoomInput.value.trim();
+      if (!newRoom) return;
+      switchRoomInput.value = '';
+      enterRoom(newRoom, activePassword);
+    });
+
+    // Copy invite link
+    copyLinkBtn.addEventListener('click', () => {
+      const url = `${location.origin}${location.pathname}?room=${encodeURIComponent(currentRoomName)}`;
+      const temp = document.createElement('input');
+      temp.value = url;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      temp.remove();
+      showToast('Invite link copied!', 'success');
+    });
+
+    // Clear saved local chat history
+    clearChatBtn.addEventListener('click', () => {
+      try { localStorage.removeItem(getHistoryKey()); } catch (e) {}
+      messagesDiv.innerHTML = '';
+      renderMessage('System', 'Local chat history cleared.', null, true, false);
+    });
+
+    // Owner End Meeting button
+    endMeetingBtn.addEventListener('click', () => {
+      if (!isVerifiedOwner) return;
+      if (typeof window._currentPublishPayload === 'function') {
+        window._currentPublishPayload({
+          type: 'end_meeting',
+          senderId: myClientId,
+          isOwner: true,
+          ownerToken: VALID_OWNER_ID
+        });
+      }
+      handleMeetingEnded(currentRoomName);
+    });
+
+    // Leave button
+    leaveBtn.addEventListener('click', () => {
+      if (typeof window._currentPublishPresence === 'function') {
+        window._currentPublishPresence('leave');
+      }
       disconnectRoomTransports();
       isVerifiedOwner = false;
       ownerPresentInRoom = false;
       lastOwnerHeartbeat = 0;
       ownerIdInput.value = '';
       currentRoomName = '';
-// ... existing code ... -->
+      app.classList.add('hidden');
+      joinScreen.classList.remove('hidden');
+    });
+
+    // Notify peers on tab close
+    window.addEventListener('beforeunload', () => {
+      if (typeof window._currentPublishPresence === 'function' && currentRoomName) {
+        window._currentPublishPresence('leave');
+      }
+    });
+
+    // Pre-fill room code from URL query param (?room=...)
+    const params = new URLSearchParams(location.search);
+    if (params.get('room')) {
+      roomInput.value = params.get('room');
+    }
+  </script>
+</body>
+</html>
