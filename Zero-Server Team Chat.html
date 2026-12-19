@@ -63,23 +63,41 @@
           />
         </div>
 
-        <div>
+        <!-- Mode toggle: Teammates join an existing code; Owner creates a new meeting code -->
+        <div class="grid grid-cols-2 gap-2 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+          <button
+            type="button"
+            id="mode-join-btn"
+            class="py-2 px-3 rounded-lg text-xs font-semibold bg-blue-600 text-white transition cursor-pointer"
+          >
+            Join Meeting
+          </button>
+          <button
+            type="button"
+            id="mode-create-btn"
+            class="py-2 px-3 rounded-lg text-xs font-semibold text-zinc-400 hover:text-white transition cursor-pointer"
+          >
+            Create Meeting (Owner)
+          </button>
+        </div>
+
+        <!-- Owner's ID is only required when creating a meeting -->
+        <div id="owner-id-group" class="hidden">
           <label for="owner-id-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Owner's ID</label>
           <input
             id="owner-id-input"
             type="password"
-            placeholder="Enter Owner's ID to start a room"
-            required
+            placeholder="Enter Owner's ID to create meeting"
             class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
           />
         </div>
 
         <div>
-          <label for="room-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Meeting / Room ID</label>
+          <label id="room-label" for="room-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Meeting Code</label>
           <input
             id="room-input"
             type="text"
-            placeholder="e.g., team-alpha-123"
+            placeholder="Enter active meeting code (e.g., team-alpha-123)"
             required
             class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
           />
@@ -102,7 +120,7 @@
           id="join-btn"
           class="mt-2 w-full bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold py-3 px-4 rounded-xl transition cursor-pointer shadow-lg shadow-blue-900/20"
         >
-          Join Room
+          Join Meeting
         </button>
       </form>
     </div>
@@ -116,22 +134,23 @@
         <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
         <h2 id="room-title" class="font-semibold text-sm sm:text-base truncate">Room</h2>
         <span id="peer-count" class="text-xs bg-zinc-800 text-zinc-300 px-2 py-0.5 rounded-full shrink-0">1 online</span>
+        <span id="role-badge" class="hidden text-[11px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-full shrink-0">Owner</span>
       </div>
 
       <div class="flex items-center gap-2">
-        <!-- Quick Switch Room form (visible on all screen sizes) -->
-        <form id="switch-room-form" class="flex items-center gap-1.5 mr-1">
+        <!-- Quick Switch Room form (visible only to verified Owner) -->
+        <form id="switch-room-form" class="hidden items-center gap-1.5 mr-1">
           <input
             id="switch-room-input"
             type="text"
-            placeholder="Switch room..."
-            class="w-24 sm:w-32 md:w-36 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            placeholder="New meeting code..."
+            class="w-28 sm:w-36 md:w-40 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
           <button
             type="submit"
             class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2.5 py-1 rounded-lg transition cursor-pointer"
           >
-            Go
+            Create
           </button>
         </form>
 
@@ -153,6 +172,16 @@
           </svg>
           <span class="hidden sm:inline">Copy Invite</span>
         </button>
+
+        <!-- End Meeting & Retire Code button (visible only to verified Owner) -->
+        <button
+          id="end-meeting-btn"
+          class="hidden text-xs bg-red-600 hover:bg-red-500 text-white font-semibold px-3 py-1.5 rounded-lg transition cursor-pointer"
+          title="End chat and permanently retire this meeting code"
+        >
+          End Meeting
+        </button>
+
         <button
           id="leave-btn"
           class="text-xs bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-lg transition"
@@ -190,24 +219,31 @@
 
   <!-- Application Logic using MQTT over WebSockets (cross-device) + BroadcastChannel fallback -->
   <script>
-    // Required Owner's ID to start a team chat and create a Meeting ID
+    // Required Owner's ID to create/start a team chat meeting code and end it
     const VALID_OWNER_ID = '0424-49';
 
     // DOM Elements
     const joinScreen = document.getElementById('join-screen');
     const joinForm = document.getElementById('join-form');
     const nameInput = document.getElementById('name-input');
+    const modeJoinBtn = document.getElementById('mode-join-btn');
+    const modeCreateBtn = document.getElementById('mode-create-btn');
+    const ownerIdGroup = document.getElementById('owner-id-group');
     const ownerIdInput = document.getElementById('owner-id-input');
+    const roomLabel = document.getElementById('room-label');
     const roomInput = document.getElementById('room-input');
     const passwordInput = document.getElementById('password-input');
+    const joinBtn = document.getElementById('join-btn');
 
     const app = document.getElementById('app');
     const roomTitle = document.getElementById('room-title');
     const peerCountEl = document.getElementById('peer-count');
+    const roleBadge = document.getElementById('role-badge');
     const messagesDiv = document.getElementById('messages');
     const chatPanel = document.getElementById('chat-panel');
 
     const copyLinkBtn = document.getElementById('copy-link-btn');
+    const endMeetingBtn = document.getElementById('end-meeting-btn');
     const leaveBtn = document.getElementById('leave-btn');
     const clearChatBtn = document.getElementById('clear-chat-btn');
     const switchRoomForm = document.getElementById('switch-room-form');
@@ -220,8 +256,11 @@
     let myName = 'Guest';
     let myClientId = 'user_' + Math.random().toString(36).slice(2, 10);
     let currentRoomName = '';
+    let isCreateMode = false;
     let isVerifiedOwner = false;
     let activePassword = '';
+    let activeScopeKey = '';
+    let sessionEnded = false;
     const peers = new Set();
     const peerNames = new Map();
     const seenMsgIds = new Set();
@@ -239,59 +278,157 @@
     if (savedName) nameInput.value = savedName;
 
     /**
-     * Join Room Handler (requires valid Owner's ID to start a team chat & create a Meeting ID)
+     * Switch Join Form between "Join Meeting" (non-owners) and "Create Meeting" (Owner only)
      */
-    joinForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const enteredOwnerId = ownerIdInput.value.trim();
-
-      if (enteredOwnerId !== VALID_OWNER_ID) {
-        showToast("Invalid Owner's ID. Access denied.", 'error');
-        ownerIdInput.focus();
-        return;
+    function setJoinMode(createMode) {
+      isCreateMode = createMode;
+      if (createMode) {
+        modeCreateBtn.className = 'py-2 px-3 rounded-lg text-xs font-semibold bg-blue-600 text-white transition cursor-pointer';
+        modeJoinBtn.className = 'py-2 px-3 rounded-lg text-xs font-semibold text-zinc-400 hover:text-white transition cursor-pointer';
+        ownerIdGroup.classList.remove('hidden');
+        ownerIdInput.required = true;
+        roomLabel.textContent = 'New Meeting Code';
+        roomInput.placeholder = 'Create a unique meeting code (e.g., sprint-101)';
+        joinBtn.textContent = 'Start Meeting';
+      } else {
+        modeJoinBtn.className = 'py-2 px-3 rounded-lg text-xs font-semibold bg-blue-600 text-white transition cursor-pointer';
+        modeCreateBtn.className = 'py-2 px-3 rounded-lg text-xs font-semibold text-zinc-400 hover:text-white transition cursor-pointer';
+        ownerIdGroup.classList.add('hidden');
+        ownerIdInput.required = false;
+        ownerIdInput.value = '';
+        roomLabel.textContent = 'Meeting Code';
+        roomInput.placeholder = 'Enter active meeting code (e.g., team-alpha-123)';
+        joinBtn.textContent = 'Join Meeting';
       }
+    }
 
+    modeJoinBtn.addEventListener('click', () => setJoinMode(false));
+    modeCreateBtn.addEventListener('click', () => setJoinMode(true));
+
+    /**
+     * Compute a normalized scope key for a meeting code + optional password
+     */
+    async function computeRoomScope(roomName, password = '') {
+      const normalizedRoom = roomName.trim().toLowerCase();
+      return password
+        ? await hashString(`${normalizedRoom}::${password}`)
+        : await hashString(`room::${normalizedRoom}`);
+    }
+
+    /**
+     * Check whether a meeting code has been ended/retired by the owner
+     */
+    function isCodeRetired(scopeKey) {
+      try {
+        const retiredRaw = localStorage.getItem('teamchat_retired_codes');
+        const retiredSet = retiredRaw ? new Set(JSON.parse(retiredRaw)) : new Set();
+        return retiredSet.has(scopeKey);
+      } catch (err) {
+        return false;
+      }
+    }
+
+    /**
+     * Mark a meeting code as permanently ended/retired so it cannot be reused
+     */
+    function retireMeetingCode(scopeKey) {
+      try {
+        const retiredRaw = localStorage.getItem('teamchat_retired_codes');
+        const retiredArr = retiredRaw ? JSON.parse(retiredRaw) : [];
+        const retiredSet = new Set(Array.isArray(retiredArr) ? retiredArr : []);
+        retiredSet.add(scopeKey);
+        localStorage.setItem('teamchat_retired_codes', JSON.stringify(Array.from(retiredSet)));
+      } catch (err) {
+        console.warn('Could not record retired meeting code:', err);
+      }
+    }
+
+    /**
+     * Sync owner-only controls in the header
+     */
+    function syncOwnerControls() {
+      if (isVerifiedOwner) {
+        roleBadge.classList.remove('hidden');
+        switchRoomForm.classList.remove('hidden');
+        switchRoomForm.classList.add('flex');
+        endMeetingBtn.classList.remove('hidden');
+      } else {
+        roleBadge.classList.add('hidden');
+        switchRoomForm.classList.add('hidden');
+        switchRoomForm.classList.remove('flex');
+        endMeetingBtn.classList.add('hidden');
+      }
+    }
+
+    /**
+     * Join or Create Meeting Handler
+     */
+    joinForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
       myName = nameInput.value.trim() || 'Guest';
       const targetRoom = roomInput.value.trim();
       const password = passwordInput.value;
 
       if (!targetRoom) {
-        showToast('Please enter a Meeting / Room ID.', 'error');
+        showToast('Please enter a Meeting Code.', 'error');
         return;
       }
 
-      isVerifiedOwner = true;
+      const scopeKey = await computeRoomScope(targetRoom, password);
+
+      if (isCreateMode) {
+        // Only the valid Owner's ID can create/start a meeting code
+        const enteredOwnerId = ownerIdInput.value.trim();
+        if (enteredOwnerId !== VALID_OWNER_ID) {
+          showToast("Invalid Owner's ID. Non-owners cannot create meetings.", 'error');
+          ownerIdInput.focus();
+          return;
+        }
+        if (isCodeRetired(scopeKey)) {
+          showToast('This meeting code has already been ended and cannot be reused.', 'error');
+          return;
+        }
+        isVerifiedOwner = true;
+      } else {
+        // Teammates join only an existing meeting code; non-owners cannot create new ones
+        if (isCodeRetired(scopeKey)) {
+          showToast('This meeting code has ended and is no longer active.', 'error');
+          return;
+        }
+        isVerifiedOwner = false;
+      }
+
       localStorage.setItem('teamchat_display_name', myName);
-      enterRoom(targetRoom, password);
+      enterRoom(targetRoom, password, scopeKey);
     });
 
     /**
-     * Quick Switch Room Handler (only allowed for verified Owner)
+     * Owner-Only: Create/Switch to a New Meeting Code from inside the room
      */
-    switchRoomForm.addEventListener('submit', (e) => {
+    switchRoomForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!isVerifiedOwner) {
-        showToast("Only the Owner can create or switch to a new Meeting ID.", 'error');
+        showToast("Only the Owner can create a new meeting code.", 'error');
         return;
       }
       const newRoom = switchRoomInput.value.trim();
       if (!newRoom) return;
-      enterRoom(newRoom, activePassword);
-      switchRoomInput.value = '';
-      showToast(`Switched to room "${newRoom}"`, 'info');
-    });
 
-    /**
-     * Join or switch to a team chat room using MQTT over WebSockets + BroadcastChannel
-     */
-    async function enterRoom(roomName, password = '') {
-      // Require valid Owner's ID before creating/starting a room
-      if (!isVerifiedOwner) {
-        showToast("Invalid Owner's ID. Access denied.", 'error');
+      const newScopeKey = await computeRoomScope(newRoom, activePassword);
+      if (isCodeRetired(newScopeKey)) {
+        showToast('That meeting code was already ended and cannot be reused.', 'error');
         return;
       }
 
-      // Clean up any existing MQTT or BroadcastChannel connections
+      enterRoom(newRoom, activePassword, newScopeKey);
+      switchRoomInput.value = '';
+      showToast(`Started meeting code "${newRoom}"`, 'success');
+    });
+
+    /**
+     * Disconnect active MQTT and BroadcastChannel connections
+     */
+    function disconnectRoomTransports() {
       if (mqttClient) {
         try { mqttClient.end(true); } catch (err) { console.warn(err); }
         mqttClient = null;
@@ -300,32 +437,67 @@
         try { localChannel.close(); } catch (err) { console.warn(err); }
         localChannel = null;
       }
+      sendChat = null;
+    }
+
+    /**
+     * Join or start a team chat room using MQTT over WebSockets + BroadcastChannel
+     */
+    async function enterRoom(roomName, password = '', precomputedScope = '') {
+      const scopeKey = precomputedScope || await computeRoomScope(roomName, password);
+
+      // Block entry if the meeting code was ended/retired
+      if (isCodeRetired(scopeKey)) {
+        showToast('This meeting code has ended and is no longer active.', 'error');
+        return;
+      }
+
+      disconnectRoomTransports();
 
       currentRoomName = roomName;
       activePassword = password;
+      activeScopeKey = scopeKey;
+      sessionEnded = false;
       peers.clear();
       peerNames.clear();
       seenMsgIds.clear();
       messagesDiv.innerHTML = '';
 
-      // Show main chat screen
+      // Show main chat screen and sync owner controls
       joinScreen.classList.add('hidden');
       app.classList.remove('hidden');
       if (chatPanel) chatPanel.classList.remove('hidden');
       roomTitle.textContent = roomName;
+      syncOwnerControls();
       updatePeerCount();
 
       // Load saved local chat history for this room
       loadSavedHistory();
-      renderMessage('System', `Joined room "${roomName}". Waiting for peers...`, null, true, false);
+      renderMessage(
+        'System',
+        isVerifiedOwner
+          ? `Started meeting code "${roomName}" as Owner. Share only this code with teammates.`
+          : `Joined meeting code "${roomName}". Waiting for peers...`,
+        null,
+        true,
+        false
+      );
 
-      // Compute topic namespace (optionally hashed with password to isolate private rooms)
-      const roomScope = password
-        ? await hashString(`${roomName}::${password}`)
-        : encodeURIComponent(roomName.toLowerCase());
-      const topicPrefix = `zero-server-team-chat-2026/${roomScope}`;
+      const topicPrefix = `zero-server-team-chat-2026/${scopeKey}`;
       const chatTopic = `${topicPrefix}/chat`;
       const presenceTopic = `${topicPrefix}/presence`;
+
+      function handleRoomEnded(reasonText) {
+        if (sessionEnded) return;
+        sessionEnded = true;
+        retireMeetingCode(scopeKey);
+        renderMessage('System', reasonText || 'The owner ended this meeting. This meeting code is now closed.', null, true, false);
+        showToast('Meeting ended by owner. Code is now closed.', 'error');
+        disconnectRoomTransports();
+        setTimeout(() => {
+          resetToJoinScreen(false);
+        }, 1200);
+      }
 
       function handleIncomingPayload(rawPayload) {
         try {
@@ -333,6 +505,11 @@
           if (!msg || !msg.id || msg.senderId === myClientId) return;
           if (seenMsgIds.has(msg.id)) return;
           seenMsgIds.add(msg.id);
+
+          if (msg.type === 'end_meeting' && msg.ownerId === VALID_OWNER_ID) {
+            handleRoomEnded('The owner ended the chat and retired this meeting code.');
+            return;
+          }
 
           if (msg.type === 'join') {
             const wasNew = !peers.has(msg.senderId);
@@ -382,7 +559,7 @@
       // Set up local BroadcastChannel for instant multi-tab communication on the same browser
       if (typeof BroadcastChannel !== 'undefined') {
         try {
-          localChannel = new BroadcastChannel(`teamchat_${roomScope}`);
+          localChannel = new BroadcastChannel(`teamchat_${scopeKey}`);
           localChannel.onmessage = (event) => handleIncomingPayload(event.data);
         } catch (err) {
           console.warn('BroadcastChannel unavailable:', err);
@@ -390,6 +567,7 @@
       }
 
       sendChat = ({ sender, text }) => {
+        if (sessionEnded) return;
         const packet = {
           id: `${myClientId}-msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           type: 'chat',
@@ -405,6 +583,27 @@
         if (mqttClient && mqttClient.connected) {
           mqttClient.publish(chatTopic, serialized);
         }
+      };
+
+      // Expose owner end-meeting broadcaster for the current room
+      window.__endCurrentMeetingAsOwner = () => {
+        if (!isVerifiedOwner || sessionEnded) return;
+        const endPacket = {
+          id: `${myClientId}-end-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type: 'end_meeting',
+          ownerId: VALID_OWNER_ID,
+          senderId: myClientId,
+          senderName: myName,
+          timestamp: Date.now()
+        };
+        const serialized = JSON.stringify(endPacket);
+        if (localChannel) {
+          try { localChannel.postMessage(serialized); } catch (err) { console.warn(err); }
+        }
+        if (mqttClient && mqttClient.connected) {
+          mqttClient.publish(presenceTopic, serialized);
+        }
+        handleRoomEnded('You ended this chat and permanently retired the meeting code.');
       };
 
       // Connect to public MQTT over WebSockets broker for cross-device messaging
@@ -445,7 +644,7 @@
     }
 
     /**
-     * Hash a string with SHA-256 so room passwords stay private
+     * Hash a string with SHA-256 so room passwords and meeting scopes stay clean
      */
     async function hashString(value) {
       try {
@@ -627,32 +826,49 @@
     });
 
     /**
-     * Leave Room (resets UI in-place without reloading the page)
+     * Reset application state back to the join screen
      */
-    leaveBtn.addEventListener('click', () => {
-      if (mqttClient) {
-        try { mqttClient.end(true); } catch (err) { console.warn(err); }
-        mqttClient = null;
-      }
-      if (localChannel) {
-        localChannel.close();
-        localChannel = null;
-      }
-      sendChat = null;
+    function resetToJoinScreen(notifyLeave = true) {
+      disconnectRoomTransports();
       isVerifiedOwner = false;
       ownerIdInput.value = '';
+      currentRoomName = '';
+      activeScopeKey = '';
+      sessionEnded = false;
       peers.clear();
       peerNames.clear();
       seenMsgIds.clear();
+      syncOwnerControls();
       updatePeerCount();
 
-      // Reset chat UI
       messagesDiv.innerHTML = '';
-
-      // Switch back to the join screen
       app.classList.add('hidden');
       joinScreen.classList.remove('hidden');
-      showToast('You left the room.', 'info');
+      setJoinMode(false);
+
+      if (notifyLeave) {
+        showToast('You left the room.', 'info');
+      }
+    }
+
+    /**
+     * Owner-Only: End the chat and permanently retire the current meeting code
+     */
+    endMeetingBtn.addEventListener('click', () => {
+      if (!isVerifiedOwner) {
+        showToast("Only the Owner can end the meeting and retire the code.", 'error');
+        return;
+      }
+      if (typeof window.__endCurrentMeetingAsOwner === 'function') {
+        window.__endCurrentMeetingAsOwner();
+      }
+    });
+
+    /**
+     * Leave Room (resets UI in-place without reloading the page)
+     */
+    leaveBtn.addEventListener('click', () => {
+      resetToJoinScreen(true);
     });
   </script>
 </body>
