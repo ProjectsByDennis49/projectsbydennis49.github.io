@@ -64,7 +64,18 @@
         </div>
 
         <div>
-          <label for="room-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Room Name</label>
+          <label for="owner-id-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Owner's ID</label>
+          <input
+            id="owner-id-input"
+            type="password"
+            placeholder="Enter Owner's ID to start a room"
+            required
+            class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+          />
+        </div>
+
+        <div>
+          <label for="room-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Meeting / Room ID</label>
           <input
             id="room-input"
             type="text"
@@ -179,10 +190,14 @@
 
   <!-- Application Logic using MQTT over WebSockets (cross-device) + BroadcastChannel fallback -->
   <script>
+    // Required Owner's ID to start a team chat and create a Meeting ID
+    const VALID_OWNER_ID = '0424-49';
+
     // DOM Elements
     const joinScreen = document.getElementById('join-screen');
     const joinForm = document.getElementById('join-form');
     const nameInput = document.getElementById('name-input');
+    const ownerIdInput = document.getElementById('owner-id-input');
     const roomInput = document.getElementById('room-input');
     const passwordInput = document.getElementById('password-input');
 
@@ -205,9 +220,12 @@
     let myName = 'Guest';
     let myClientId = 'user_' + Math.random().toString(36).slice(2, 10);
     let currentRoomName = '';
+    let isVerifiedOwner = false;
+    let activePassword = '';
     const peers = new Set();
     const peerNames = new Map();
     const seenMsgIds = new Set();
+
     // Auto-fill room name from URL hash safely if present (e.g., #team-alpha)
     try {
       if (window.location.hash && window.location.hash.length > 1) {
@@ -221,38 +239,59 @@
     if (savedName) nameInput.value = savedName;
 
     /**
-     * Shows a temporary toast notification in the top-right corner
+     * Join Room Handler (requires valid Owner's ID to start a team chat & create a Meeting ID)
      */
-    function showToast(message, type = 'info') {
-      const container = document.getElementById('toast-container');
-      const toast = document.createElement('div');
-      const colors = {
-        info: 'bg-zinc-800 border-zinc-700 text-zinc-100',
-        success: 'bg-emerald-900/90 border-emerald-700 text-emerald-100',
-        error: 'bg-red-900/90 border-red-700 text-red-100'
-      };
-      toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl border text-sm shadow-lg transition-opacity duration-300 ${colors[type] || colors.info}`;
-      toast.textContent = message;
-      container.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        setTimeout(() => toast.remove(), 300);
-      }, 3000);
-    }
+    joinForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const enteredOwnerId = ownerIdInput.value.trim();
+
+      if (enteredOwnerId !== VALID_OWNER_ID) {
+        showToast("Invalid Owner's ID. Access denied.", 'error');
+        ownerIdInput.focus();
+        return;
+      }
+
+      myName = nameInput.value.trim() || 'Guest';
+      const targetRoom = roomInput.value.trim();
+      const password = passwordInput.value;
+
+      if (!targetRoom) {
+        showToast('Please enter a Meeting / Room ID.', 'error');
+        return;
+      }
+
+      isVerifiedOwner = true;
+      localStorage.setItem('teamchat_display_name', myName);
+      enterRoom(targetRoom, password);
+    });
 
     /**
-     * Updates the online peer counter badge in the header
+     * Quick Switch Room Handler (only allowed for verified Owner)
      */
-    function updatePeerCount() {
-      const count = peers.size + 1;
-      peerCountEl.textContent = `${count} online`;
-    }
+    switchRoomForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!isVerifiedOwner) {
+        showToast("Only the Owner can create or switch to a new Meeting ID.", 'error');
+        return;
+      }
+      const newRoom = switchRoomInput.value.trim();
+      if (!newRoom) return;
+      enterRoom(newRoom, activePassword);
+      switchRoomInput.value = '';
+      showToast(`Switched to room "${newRoom}"`, 'info');
+    });
 
     /**
-     * Connects to a real-time room via MQTT WebSockets + local BroadcastChannel
+     * Join or switch to a team chat room using MQTT over WebSockets + BroadcastChannel
      */
-    function enterRoom(roomName, password = '') {
-      // Cleanly disconnect any existing room first
+    async function enterRoom(roomName, password = '') {
+      // Require valid Owner's ID before creating/starting a room
+      if (!isVerifiedOwner) {
+        showToast("Invalid Owner's ID. Access denied.", 'error');
+        return;
+      }
+
+      // Clean up any existing MQTT or BroadcastChannel connections
       if (mqttClient) {
         try { mqttClient.end(true); } catch (err) { console.warn(err); }
         mqttClient = null;
@@ -261,237 +300,288 @@
         try { localChannel.close(); } catch (err) { console.warn(err); }
         localChannel = null;
       }
-      sendChat = null;
+
+      currentRoomName = roomName;
+      activePassword = password;
       peers.clear();
       peerNames.clear();
       seenMsgIds.clear();
-      updatePeerCount();
-
-      // Clear previous room's chat UI
       messagesDiv.innerHTML = '';
 
-      currentRoomName = roomName;
-      roomTitle.textContent = currentRoomName;
-      switchRoomInput.value = '';
-
-      // Ensure app and chat panel are visible
+      // Show main chat screen
       joinScreen.classList.add('hidden');
       app.classList.remove('hidden');
-      chatPanel.classList.remove('hidden');
+      if (chatPanel) chatPanel.classList.remove('hidden');
+      roomTitle.textContent = roomName;
+      updatePeerCount();
 
-      // Load any locally saved chat history for this specific room
+      // Load saved local chat history for this room
       loadSavedHistory();
-      renderMessage('System', `Joined room "${currentRoomName}".`, null, true, false);
+      renderMessage('System', `Joined room "${roomName}". Waiting for peers...`, null, true, false);
 
-      // Unique topic for this room (includes optional password so only matching passwords see messages)
-      const roomSlug = roomName.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
-      const passTag = password ? `_${btoa(password).replace(/=+$/, '')}` : '';
-      const topic = `zero-server-team-chat-2026/${roomSlug}${passTag}`;
+      // Compute topic namespace (optionally hashed with password to isolate private rooms)
+      const roomScope = password
+        ? await hashString(`${roomName}::${password}`)
+        : encodeURIComponent(roomName.toLowerCase());
+      const topicPrefix = `zero-server-team-chat-2026/${roomScope}`;
+      const chatTopic = `${topicPrefix}/chat`;
+      const presenceTopic = `${topicPrefix}/presence`;
 
-      // 1) Local multi-tab channel (instant between tabs on the same device)
-      if ('BroadcastChannel' in window) {
+      function handleIncomingPayload(rawPayload) {
         try {
-          localChannel = new BroadcastChannel(`teamchat_${roomSlug}${passTag}`);
-          localChannel.onmessage = (event) => {
-            const msg = event.data;
-            if (msg && msg.type === 'chat' && !seenMsgIds.has(msg.id)) {
-              seenMsgIds.add(msg.id);
-              renderMessage(msg.sender, msg.text);
+          const msg = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
+          if (!msg || !msg.id || msg.senderId === myClientId) return;
+          if (seenMsgIds.has(msg.id)) return;
+          seenMsgIds.add(msg.id);
+
+          if (msg.type === 'join') {
+            const wasNew = !peers.has(msg.senderId);
+            peers.add(msg.senderId);
+            if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
+            updatePeerCount();
+            if (wasNew) {
+              renderMessage('System', `${msg.senderName || 'Someone'} joined the room.`, null, true, false);
+              publishPresence('ack');
             }
-          };
+          } else if (msg.type === 'ack') {
+            peers.add(msg.senderId);
+            if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
+            updatePeerCount();
+          } else if (msg.type === 'leave') {
+            const leftName = msg.senderName || peerNames.get(msg.senderId) || 'Someone';
+            peers.delete(msg.senderId);
+            peerNames.delete(msg.senderId);
+            updatePeerCount();
+            renderMessage('System', `${leftName} left the room.`, null, true, false);
+          } else if (msg.type === 'chat' && typeof msg.text === 'string') {
+            const senderLabel = msg.senderName || 'Peer';
+            renderMessage(senderLabel, msg.text, msg.timestamp, false, true);
+          }
+        } catch (err) {
+          console.warn('Failed to parse incoming message:', err);
+        }
+      }
+
+      function publishPresence(type = 'join') {
+        const packet = {
+          id: `${myClientId}-${type}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type,
+          senderId: myClientId,
+          senderName: myName,
+          timestamp: Date.now()
+        };
+        const serialized = JSON.stringify(packet);
+        if (localChannel) {
+          try { localChannel.postMessage(serialized); } catch (err) { console.warn(err); }
+        }
+        if (mqttClient && mqttClient.connected) {
+          mqttClient.publish(presenceTopic, serialized);
+        }
+      }
+
+      // Set up local BroadcastChannel for instant multi-tab communication on the same browser
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          localChannel = new BroadcastChannel(`teamchat_${roomScope}`);
+          localChannel.onmessage = (event) => handleIncomingPayload(event.data);
         } catch (err) {
           console.warn('BroadcastChannel unavailable:', err);
         }
       }
 
-      // Unified send helper that sends via MQTT (cross-device) AND BroadcastChannel (same-device tabs)
-      const localSend = (payload) => {
+      sendChat = ({ sender, text }) => {
+        const packet = {
+          id: `${myClientId}-msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          type: 'chat',
+          senderId: myClientId,
+          senderName: sender,
+          text,
+          timestamp: Date.now()
+        };
+        const serialized = JSON.stringify(packet);
         if (localChannel) {
-          try {
-            localChannel.postMessage({ type: 'chat', ...payload });
-          } catch (err) {
-            console.warn(err);
-          }
+          try { localChannel.postMessage(serialized); } catch (err) { console.warn(err); }
         }
-      };
-
-      sendChat = (payload) => {
-        const msgId = payload.id || `${myClientId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        seenMsgIds.add(msgId);
-        const packet = { ...payload, id: msgId, clientId: myClientId, type: 'chat' };
-        localSend(packet);
         if (mqttClient && mqttClient.connected) {
-          try {
-            mqttClient.publish(topic, JSON.stringify(packet));
-          } catch (err) {
-            console.warn('MQTT publish error:', err);
-          }
+          mqttClient.publish(chatTopic, serialized);
         }
       };
 
-      // 2) Connect to public MQTT WebSocket broker for cross-device real-time chat
-      if (typeof window.mqtt === 'undefined') {
-        renderMessage('System', 'Running in local tab mode (MQTT library did not load).', null, true, false);
-        return;
+      // Connect to public MQTT over WebSockets broker for cross-device messaging
+      if (typeof window.mqtt !== 'undefined') {
+        try {
+          mqttClient = window.mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+            clientId: myClientId,
+            clean: true,
+            reconnectPeriod: 3000,
+            connectTimeout: 8000
+          });
+
+          mqttClient.on('connect', () => {
+            mqttClient.subscribe([chatTopic, presenceTopic], (err) => {
+              if (!err) {
+                renderMessage('System', 'Connected to live cross-device chat.', null, true, false);
+                publishPresence('join');
+              }
+            });
+          });
+
+          mqttClient.on('message', (_topic, payload) => {
+            handleIncomingPayload(payload.toString());
+          });
+
+          mqttClient.on('error', (err) => {
+            console.warn('MQTT connection error:', err);
+          });
+        } catch (err) {
+          console.warn('Failed to initialize MQTT client:', err);
+          renderMessage('System', 'Running in local tab mode (cross-device relay unavailable).', null, true, false);
+        }
+      } else {
+        renderMessage('System', 'Running in local tab mode (cross-device P2P library did not load).', null, true, false);
       }
 
+      publishPresence('join');
+    }
+
+    /**
+     * Hash a string with SHA-256 so room passwords stay private
+     */
+    async function hashString(value) {
       try {
-        mqttClient = window.mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
-          clientId: myClientId,
-          clean: true,
-          reconnectPeriod: 3000
-        });
-
-        mqttClient.on('connect', () => {
-          mqttClient.subscribe(topic, (err) => {
-            if (!err) {
-              renderMessage('System', 'Connected to live cross-device chat!', null, true, false);
-              // Announce presence
-              mqttClient.publish(topic, JSON.stringify({
-                type: 'join',
-                clientId: myClientId,
-                sender: myName
-              }));
-            }
-          });
-        });
-
-        mqttClient.on('message', (receivedTopic, rawMessage) => {
-          if (receivedTopic !== topic) return;
-          try {
-            const msg = JSON.parse(rawMessage.toString());
-            if (!msg || msg.clientId === myClientId) return;
-
-            if (msg.type === 'join') {
-              peers.add(msg.clientId);
-              peerNames.set(msg.clientId, msg.sender || 'Teammate');
-              updatePeerCount();
-              renderMessage('System', `${msg.sender || 'Someone'} joined the room.`, null, true, false);
-            } else if (msg.type === 'chat' && !seenMsgIds.has(msg.id)) {
-              seenMsgIds.add(msg.id);
-              peers.add(msg.clientId);
-              updatePeerCount();
-              renderMessage(msg.sender, msg.text);
-            }
-          } catch (err) {
-            console.warn('Invalid incoming message:', err);
-          }
-        });
-
-        mqttClient.on('error', (err) => {
-          console.warn('MQTT error:', err);
-        });
+        const encoder = new TextEncoder();
+        const data = encoder.encode(value);
+        const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+        const hashArray = Array.from(new Uint8Array(hashBuffer));
+        return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 24);
       } catch (err) {
-        console.error('Could not start MQTT client:', err);
-        renderMessage('System', 'Running in local tab mode (could not connect to live relay).', null, true, false);
+        return btoa(unescape(encodeURIComponent(value))).replace(/[^a-zA-Z0-9]/g, '').slice(0, 24);
       }
     }
 
     /**
-     * Returns the localStorage key for the current room's chat history
+     * Build a unique localStorage key for the active room
      */
     function getStorageKey() {
-      return `teamchat_history_${currentRoomName.toLowerCase()}`;
+      return `teamchat_history_${encodeURIComponent(currentRoomName || 'default')}`;
     }
 
     /**
-     * Saves a message to localStorage for the current room
+     * Load previously saved messages for the current room from localStorage
+     */
+    function loadSavedHistory() {
+      try {
+        const raw = localStorage.getItem(getStorageKey());
+        if (!raw) return;
+        const history = JSON.parse(raw);
+        if (!Array.isArray(history)) return;
+        for (const item of history) {
+          if (item && typeof item.sender === 'string' && typeof item.text === 'string') {
+            renderMessage(item.sender, item.text, item.timestamp || null, false, false);
+          }
+        }
+      } catch (err) {
+        console.warn('Could not load saved chat history:', err);
+      }
+    }
+
+    /**
+     * Save a chat message to localStorage for the current room
      */
     function saveMessageToHistory(sender, text, timestamp) {
-      if (!currentRoomName) return;
       try {
         const key = getStorageKey();
-        const history = JSON.parse(localStorage.getItem(key) || '[]');
-        history.push({ sender, text, timestamp });
-        // Keep the last 200 messages per room
-        if (history.length > 200) history.shift();
-        localStorage.setItem(key, JSON.stringify(history));
+        const existingRaw = localStorage.getItem(key);
+        const history = existingRaw ? JSON.parse(existingRaw) : [];
+        const updated = Array.isArray(history) ? history : [];
+        updated.push({ sender, text, timestamp });
+        // Keep most recent 200 messages per room
+        if (updated.length > 200) {
+          updated.splice(0, updated.length - 200);
+        }
+        localStorage.setItem(key, JSON.stringify(updated));
       } catch (err) {
         console.warn('Could not save chat history:', err);
       }
     }
 
     /**
-     * Loads and renders saved chat history for the current room
+     * Render a chat message or system notice into the message feed
      */
-    function loadSavedHistory() {
-      try {
-        const history = JSON.parse(localStorage.getItem(getStorageKey()) || '[]');
-        history.forEach((msg) => {
-          renderMessage(msg.sender, msg.text, msg.timestamp, false, false);
-        });
-      } catch (err) {
-        console.warn('Could not load chat history:', err);
-      }
-    }
-
-    /**
-     * Renders a chat message bubble into the messages container
-     */
-    function renderMessage(sender, text, timestamp = null, isSystem = false, save = true) {
-      const timeStr = timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const msgEl = document.createElement('div');
+    function renderMessage(sender, text, timestamp = Date.now(), isSystem = false, persist = true) {
+      const wrapper = document.createElement('div');
+      const isSelf = !isSystem && sender.endsWith('(You)');
 
       if (isSystem) {
-        msgEl.className = 'text-center text-xs text-zinc-500 my-1';
-        msgEl.textContent = text;
+        wrapper.className = 'text-center text-xs text-zinc-400 py-1';
+        wrapper.textContent = text;
       } else {
-        const isMe = sender.endsWith('(You)');
-        msgEl.className = `flex flex-col max-w-[90%] ${isMe ? 'self-end items-end' : 'self-start items-start'}`;
+        wrapper.className = `flex flex-col max-w-[80%] sm:max-w-[70%] ${isSelf ? 'self-end items-end' : 'self-start items-start'}`;
 
         const meta = document.createElement('div');
-        meta.className = 'flex items-center gap-1.5 mb-1 px-1';
-        meta.innerHTML = `<span class="text-xs font-medium ${isMe ? 'text-blue-400' : 'text-zinc-400'}"></span><span class="text-[10px] text-zinc-600">${timeStr}</span>`;
-        meta.querySelector('span').textContent = sender;
+        meta.className = 'flex items-center gap-2 text-[11px] text-zinc-400 mb-1 px-1';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = isSelf ? 'font-semibold text-blue-400' : 'font-semibold text-zinc-300';
+        nameSpan.textContent = sender;
+        meta.appendChild(nameSpan);
+
+        if (timestamp) {
+          const timeSpan = document.createElement('span');
+          timeSpan.textContent = new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          meta.appendChild(timeSpan);
+        }
 
         const bubble = document.createElement('div');
-        bubble.className = `px-3.5 py-2 rounded-2xl text-sm break-words ${
-          isMe
-            ? 'bg-blue-600 text-white rounded-br-sm'
-            : 'bg-zinc-800 text-zinc-100 rounded-bl-sm'
-        }`;
+        bubble.className = isSelf
+          ? 'bg-blue-600 text-white px-3.5 py-2 rounded-2xl rounded-br-sm text-sm break-words shadow'
+          : 'bg-zinc-900 border border-zinc-800 text-zinc-100 px-3.5 py-2 rounded-2xl rounded-bl-sm text-sm break-words';
         bubble.textContent = text;
 
-        msgEl.appendChild(meta);
-        msgEl.appendChild(bubble);
+        wrapper.appendChild(meta);
+        wrapper.appendChild(bubble);
 
-        if (save) {
-          saveMessageToHistory(sender, text, timeStr);
+        if (persist) {
+          saveMessageToHistory(sender, text, timestamp || Date.now());
         }
       }
 
-      messagesDiv.appendChild(msgEl);
+      messagesDiv.appendChild(wrapper);
       messagesDiv.scrollTop = messagesDiv.scrollHeight;
     }
 
     /**
-     * Join Room Handler
+     * Update the online participant count badge in the header
      */
-    joinForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      myName = nameInput.value.trim() || 'Guest';
-      const targetRoom = roomInput.value.trim();
-      const password = passwordInput.value;
-
-      if (!targetRoom) {
-        showToast('Please enter a room name.', 'error');
-        return;
-      }
-
-      localStorage.setItem('teamchat_display_name', myName);
-      enterRoom(targetRoom, password);
-    });
+    function updatePeerCount() {
+      const totalOnline = 1 + peers.size;
+      peerCountEl.textContent = `${totalOnline} online`;
+    }
 
     /**
-     * Quick Switch Room Handler
+     * Show a temporary toast notification in the top-right corner
      */
-    switchRoomForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const newRoom = switchRoomInput.value.trim();
-      if (!newRoom) return;
-      enterRoom(newRoom);
-      showToast(`Switched to room "${newRoom}"`, 'info');
-    });
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const toast = document.createElement('div');
+      const colorClasses =
+        type === 'error'
+          ? 'bg-red-950/95 border-red-700 text-red-200'
+          : type === 'success'
+            ? 'bg-emerald-950/95 border-emerald-700 text-emerald-200'
+            : 'bg-zinc-900/95 border-zinc-700 text-zinc-100';
+
+      toast.className = `border rounded-xl px-4 py-2.5 text-xs font-medium shadow-xl transition-opacity duration-300 ${colorClasses}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 3000);
+    }
 
     /**
      * Send Chat Message Handler
@@ -549,6 +639,8 @@
         localChannel = null;
       }
       sendChat = null;
+      isVerifiedOwner = false;
+      ownerIdInput.value = '';
       peers.clear();
       peerNames.clear();
       seenMsgIds.clear();
