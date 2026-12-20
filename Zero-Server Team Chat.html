@@ -676,6 +676,26 @@
         ownerHeartbeatInterval = setInterval(() => {
           if (!sessionEnded) publishPresence('owner_heartbeat');
         }, 3000);
+      } else if (!isPermanentMeeting) {
+        // For non-permanent meetings, verify an owner is actually present shortly after joining
+        joinValidationTimer = setTimeout(() => {
+          if (!sessionEnded && !isVerifiedOwner && !isPermanentMeeting && !ownerPresentInRoom) {
+            rejectNonOwnerWithoutHost('No owner is present in this meeting. Returning to join screen.');
+          }
+        }, 5000);
+
+        // Continuously monitor the owner's heartbeat; kick non-owners if the owner disappears
+        ownerWatchdogInterval = setInterval(() => {
+          if (sessionEnded || isVerifiedOwner || isPermanentMeeting) {
+            clearInterval(ownerWatchdogInterval);
+            ownerWatchdogInterval = null;
+            return;
+          }
+          if (ownerPresentInRoom && Date.now() - lastOwnerHeartbeat > 9000) {
+            ownerPresentInRoom = false;
+            rejectNonOwnerWithoutHost('The owner left the meeting. Closing the team chat for everyone.');
+          }
+        }, 2000);
       }
 
       // Expose end-meeting and leave helpers for buttons
