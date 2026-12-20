@@ -820,21 +820,27 @@
     // Owner End Meeting button
     endMeetingBtn.addEventListener('click', () => {
       if (!isVerifiedOwner) return;
+      const roomToEnd = currentRoomName;
+      const token = isPermanentMeeting ? PERMANENT_OWNER_ID : VALID_OWNER_ID;
+      endMeetingBtn.disabled = true;
+
       if (typeof window._currentPublishPayload === 'function') {
-        // Clear any retained permanent_state message on the broker
-        if (mqttClient && mqttClient.connected && window._currentTopic) {
-          mqttClient.publish(window._currentTopic, '', { retain: true });
-        }
+        // Send the retained end_meeting signal to kick all connected and future non-owners
         window._currentPublishPayload({
           type: 'end_meeting',
           senderId: myClientId,
           isOwner: true,
           isPermanent: false,
-          ownerToken: isPermanentMeeting ? PERMANENT_OWNER_ID : VALID_OWNER_ID,
+          ownerToken: token,
           retain: true
         });
       }
-      handleMeetingEnded(currentRoomName);
+
+      // Brief delay so MQTT finishes flushing the packet before disconnecting
+      setTimeout(() => {
+        endMeetingBtn.disabled = false;
+        handleMeetingEnded(roomToEnd);
+      }, 300);
     });
 
     // Leave button
