@@ -829,7 +829,9 @@
           type: 'end_meeting',
           senderId: myClientId,
           isOwner: true,
-          ownerToken: isPermanentMeeting ? PERMANENT_OWNER_ID : VALID_OWNER_ID
+          isPermanent: false,
+          ownerToken: isPermanentMeeting ? PERMANENT_OWNER_ID : VALID_OWNER_ID,
+          retain: true
         });
       }
       handleMeetingEnded(currentRoomName);
