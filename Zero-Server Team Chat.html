@@ -10,6 +10,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <!-- Load MQTT.js for reliable cross-device real-time room chat over WebSockets -->
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <!-- Load jsPDF for exporting names and messages to a PDF file -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <style>
     body {
       font-family: 'Instrument Sans', 'Times New Roman', Times, serif;
@@ -174,6 +176,17 @@
         </button>
 
         <button
+          id="export-pdf-btn"
+          class="text-xs bg-[#e5e3dd] hover:bg-[#dad8d2] text-[#0b1622] px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+          title="Download chat transcript as PDF"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+          </svg>
+          <span class="hidden sm:inline">PDF</span>
+        </button>
+
+        <button
           id="copy-link-btn"
           class="text-xs bg-[#e5e3dd] hover:bg-[#dad8d2] text-[#0b1622] px-3 py-1.5 rounded-lg transition flex items-center gap-1.5"
           title="Copy room link"
@@ -232,6 +245,8 @@
   <script>
     // Required Owner's ID to create/start a team chat meeting code and end it
     const VALID_OWNER_ID = '0424-49';
+    // Permanent Owner's ID allows anyone to join/chat without the owner present until ended
+    const PERMANENT_OWNER_ID = '0424-49-permanent';
 
     // DOM Elements
     const joinScreen = document.getElementById('join-screen');
@@ -254,6 +269,7 @@
     const chatPanel = document.getElementById('chat-panel');
 
     const copyLinkBtn = document.getElementById('copy-link-btn');
+    const exportPdfBtn = document.getElementById('export-pdf-btn');
     const endMeetingBtn = document.getElementById('end-meeting-btn');
     const leaveBtn = document.getElementById('leave-btn');
     const clearChatBtn = document.getElementById('clear-chat-btn');
@@ -269,6 +285,7 @@
     let currentRoomName = '';
     let isCreateMode = false;
     let isVerifiedOwner = false;
+    let isPermanentMeeting = false;
     let activePassword = '';
     let activeScopeKey = '';
     let sessionEnded = false;
@@ -280,6 +297,7 @@
     const peers = new Set();
     const peerNames = new Map();
     const seenMsgIds = new Set();
+    let chatTranscript = [];
 
     // Toggle between Join Meeting and Create Meeting (Owner) modes
     function setJoinMode(createMode) {
@@ -371,6 +389,13 @@
       }
       messagesDiv.appendChild(wrap);
       messagesDiv.scrollTop = messagesDiv.scrollHeight;
+      if (!isSystem) {
+        chatTranscript.push({
+          sender: `${sender}${isMe ? ' (You)' : ''}`,
+          text,
+          time: timeStr || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        });
+      }
     }
 
     function getHistoryKey() {
@@ -379,6 +404,10 @@
 
     function getRetiredKey(roomName) {
       return `teamchat_retired_${roomName.toLowerCase()}`;
+    }
+
+    function getPermanentKey(roomName) {
+      return `teamchat_permanent_${roomName.toLowerCase()}`;
     }
 
     function loadHistory() {
@@ -420,6 +449,8 @@
       app.classList.add('hidden');
       joinScreen.classList.remove('hidden');
       isVerifiedOwner = false;
+      isPermanentMeeting = false;
+      try { localStorage.removeItem(getPermanentKey(roomName)); } catch (e) {}
       ownerPresentInRoom = false;
       lastOwnerHeartbeat = 0;
       ownerIdInput.value = '';
@@ -440,12 +471,18 @@
       activeScopeKey = `${roomName.toLowerCase()}__${activePassword}`;
       const topic = `zero-server-teamchat/v1/${encodeURIComponent(activeScopeKey)}`;
 
+      // Check if this room is locally known as a permanent meeting
+      if (localStorage.getItem(getPermanentKey(roomName)) === '1') {
+        isPermanentMeeting = true;
+      }
+
       sessionEnded = false;
-      ownerPresentInRoom = Boolean(isVerifiedOwner);
-      lastOwnerHeartbeat = isVerifiedOwner ? Date.now() : 0;
+      ownerPresentInRoom = Boolean(isVerifiedOwner || isPermanentMeeting);
+      lastOwnerHeartbeat = (isVerifiedOwner || isPermanentMeeting) ? Date.now() : 0;
       peers.clear();
       peerNames.clear();
       seenMsgIds.clear();
+      chatTranscript = [];
       messagesDiv.innerHTML = '';
 
       roomTitle.textContent = roomName;
@@ -454,6 +491,7 @@
       // Show/hide owner-only controls
       if (isVerifiedOwner) {
         roleBadge.classList.remove('hidden');
+        roleBadge.textContent = isPermanentMeeting ? 'Owner (Permanent)' : 'Owner';
         endMeetingBtn.classList.remove('hidden');
         switchRoomForm.classList.remove('hidden');
         switchRoomForm.classList.add('flex');
@@ -468,12 +506,12 @@
       app.classList.remove('hidden');
 
       loadHistory();
-      renderMessage('System', `Joined room "${roomName}".`, null, true, false);
+      renderMessage('System', `Joined room "${roomName}"${isPermanentMeeting ? ' (Permanent Meeting).' : '.'}`, null, true, false);
 
       function publishPayload(payload) {
         const str = JSON.stringify(payload);
         if (mqttClient && mqttClient.connected) {
-          mqttClient.publish(topic, str);
+          mqttClient.publish(topic, str, payload.retain ? { retain: true } : undefined);
         }
         if (localChannel) {
           try { localChannel.postMessage(payload); } catch (e) {}
@@ -486,7 +524,20 @@
           senderId: myClientId,
           senderName: myName,
           isOwner: isVerifiedOwner,
-          ownerToken: isVerifiedOwner ? VALID_OWNER_ID : ''
+          isPermanent: isPermanentMeeting,
+          ownerToken: isVerifiedOwner ? (isPermanentMeeting ? PERMANENT_OWNER_ID : VALID_OWNER_ID) : ''
+        });
+      }
+
+      function publishPermanentState() {
+        if (!isVerifiedOwner || !isPermanentMeeting) return;
+        publishPayload({
+          type: 'permanent_state',
+          senderId: myClientId,
+          isOwner: true,
+          isPermanent: true,
+          ownerToken: PERMANENT_OWNER_ID,
+          retain: true
         });
       }
 
@@ -508,9 +559,26 @@
 
       function handleIncoming(msg) {
         if (!msg || typeof msg !== 'object' || sessionEnded) return;
-        if (msg.senderId === myClientId) return;
+        if (msg.senderId === myClientId && msg.type !== 'permanent_state') return;
 
-        if (msg.type === 'end_meeting' && msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
+        const hasValidOwnerToken = msg.ownerToken === VALID_OWNER_ID || msg.ownerToken === PERMANENT_OWNER_ID;
+
+        if (msg.type === 'permanent_state' && msg.isOwner === true && msg.ownerToken === PERMANENT_OWNER_ID) {
+          isPermanentMeeting = true;
+          ownerPresentInRoom = true;
+          try { localStorage.setItem(getPermanentKey(currentRoomName), '1'); } catch (e) {}
+          if (joinValidationTimer) {
+            clearTimeout(joinValidationTimer);
+            joinValidationTimer = null;
+          }
+          if (ownerWatchdogInterval) {
+            clearInterval(ownerWatchdogInterval);
+            ownerWatchdogInterval = null;
+          }
+          return;
+        }
+
+        if (msg.type === 'end_meeting' && msg.isOwner === true && hasValidOwnerToken) {
           handleMeetingEnded(currentRoomName);
           return;
         }
@@ -519,7 +587,11 @@
           const wasNew = !peers.has(msg.senderId);
           peers.add(msg.senderId);
           if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
-          if (msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
+          if (msg.isPermanent === true) {
+            isPermanentMeeting = true;
+            try { localStorage.setItem(getPermanentKey(currentRoomName), '1'); } catch (e) {}
+          }
+          if (msg.isOwner === true && hasValidOwnerToken) {
             ownerPresentInRoom = true;
             lastOwnerHeartbeat = Date.now();
             if (joinValidationTimer) {
@@ -535,7 +607,11 @@
         } else if (msg.type === 'ack' || msg.type === 'owner_heartbeat') {
           peers.add(msg.senderId);
           if (msg.senderName) peerNames.set(msg.senderId, msg.senderName);
-          if (msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID) {
+          if (msg.isPermanent === true) {
+            isPermanentMeeting = true;
+            try { localStorage.setItem(getPermanentKey(currentRoomName), '1'); } catch (e) {}
+          }
+          if (msg.isOwner === true && hasValidOwnerToken) {
             ownerPresentInRoom = true;
             lastOwnerHeartbeat = Date.now();
             if (joinValidationTimer) {
@@ -546,12 +622,12 @@
           updatePeerCount();
         } else if (msg.type === 'leave') {
           const leftName = msg.senderName || peerNames.get(msg.senderId) || 'Someone';
-          const wasOwner = msg.isOwner === true && msg.ownerToken === VALID_OWNER_ID;
+          const wasOwner = msg.isOwner === true && hasValidOwnerToken;
           peers.delete(msg.senderId);
           peerNames.delete(msg.senderId);
           updatePeerCount();
           renderMessage('System', `${leftName} left the room.`, null, true, false);
-          if (wasOwner && !isVerifiedOwner) {
+          if (wasOwner && !isVerifiedOwner && !isPermanentMeeting) {
             ownerPresentInRoom = false;
             rejectNonOwnerWithoutHost('The owner left the meeting. Closing the team chat for everyone.');
           }
@@ -578,6 +654,7 @@
           });
           mqttClient.on('connect', () => {
             mqttClient.subscribe(topic, () => {
+              publishPermanentState();
               publishPresence('join');
             });
           });
@@ -589,6 +666,7 @@
         }
       }
 
+      publishPermanentState();
       publishPresence('join');
 
       // Owner broadcasts a continuous heartbeat every 3 seconds
@@ -596,15 +674,15 @@
         ownerHeartbeatInterval = setInterval(() => {
           if (!sessionEnded) publishPresence('owner_heartbeat');
         }, 3000);
-      } else {
+      } else if (!isPermanentMeeting) {
         joinValidationTimer = setTimeout(() => {
-          if (!ownerPresentInRoom && !sessionEnded) {
+          if (!ownerPresentInRoom && !isPermanentMeeting && !sessionEnded) {
             rejectNonOwnerWithoutHost('No active owner is in this meeting. Non-owners can only join when the owner is present.');
           }
         }, 2500);
 
         ownerWatchdogInterval = setInterval(() => {
-          if (sessionEnded) return;
+          if (sessionEnded || isPermanentMeeting) return;
           if (ownerPresentInRoom && Date.now() - lastOwnerHeartbeat > 9000) {
             ownerPresentInRoom = false;
             rejectNonOwnerWithoutHost('Owner disconnected from the team chat. Closing chat for everyone.');
@@ -615,6 +693,7 @@
       // Expose end-meeting and leave helpers for buttons
       window._currentPublishPayload = publishPayload;
       window._currentPublishPresence = publishPresence;
+      window._currentTopic = topic;
     }
 
     // Join form submission
@@ -629,53 +708,94 @@
 
       if (isCreateMode) {
         const enteredId = (ownerIdInput.value || '').trim();
-        if (enteredId !== VALID_OWNER_ID) {
+        if (enteredId === PERMANENT_OWNER_ID) {
+          isVerifiedOwner = true;
+          isPermanentMeeting = true;
+          try { localStorage.setItem(getPermanentKey(room), '1'); } catch (e) {}
+        } else if (enteredId === VALID_OWNER_ID) {
+          isVerifiedOwner = true;
+          isPermanentMeeting = false;
+        } else {
           showToast("Invalid Owner's ID. Only the owner can create a meeting.", 'error');
           return;
         }
-        isVerifiedOwner = true;
       } else {
         isVerifiedOwner = false;
+        isPermanentMeeting = false;
       }
 
       enterRoom(room, pwd);
     });
 
-    // Chat form submission
-    document.getElementById('chat-form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const input = document.getElementById('msg-input');
-      const text = input.value.trim();
-      if (!text || !sendChat) return;
-      sendChat(text);
-      input.value = '';
-    });
+    // Export chat transcript (names and messages) to a PDF file
+    exportPdfBtn.addEventListener('click', () => {
+      if (!chatTranscript.length) {
+        showToast('No messages to export yet.', 'info');
+        return;
+      }
+      if (!window.jspdf || !window.jspdf.jsPDF) {
+        showToast('PDF library did not load. Check your internet connection.', 'error');
+        return;
+      }
+      try {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        const margin = 14;
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
+        const maxLineWidth = pageWidth - margin * 2;
+        let y = 20;
 
-    // Owner quick-switch room
-    switchRoomForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      if (!isVerifiedOwner) return;
-      const newRoom = switchRoomInput.value.trim();
-      if (!newRoom) return;
-      switchRoomInput.value = '';
-      enterRoom(newRoom, activePassword);
-    });
+        doc.setFont('times', 'bold');
+        doc.setFontSize(18);
+        doc.text(`Meeting Transcript: ${currentRoomName}`, margin, y);
+        y += 8;
 
-    // Copy invite link
-    copyLinkBtn.addEventListener('click', () => {
-      const url = `${location.origin}${location.pathname}?room=${encodeURIComponent(currentRoomName)}`;
-      const temp = document.createElement('input');
-      temp.value = url;
-      document.body.appendChild(temp);
-      temp.select();
-      document.execCommand('copy');
-      temp.remove();
-      showToast('Invite link copied!', 'success');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.setTextColor(100);
+        doc.text(`Exported on ${new Date().toLocaleString()}`, margin, y);
+        y += 10;
+
+        doc.setTextColor(15);
+        chatTranscript.forEach((entry) => {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(10);
+          const header = `${entry.sender} [${entry.time}]`;
+          if (y > pageHeight - 20) {
+            doc.addPage();
+            y = 20;
+          }
+          doc.text(header, margin, y);
+          y += 5;
+
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(10);
+          const lines = doc.splitTextToSize(entry.text, maxLineWidth);
+          lines.forEach((line) => {
+            if (y > pageHeight - 15) {
+              doc.addPage();
+              y = 20;
+            }
+            doc.text(line, margin, y);
+            y += 5;
+          });
+          y += 4;
+        });
+
+        const safeName = (currentRoomName || 'team-chat').replace(/[^a-z0-9-_]/gi, '_');
+        doc.save(`${safeName}_transcript.pdf`);
+        showToast('PDF transcript downloaded!', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('Could not generate PDF.', 'error');
+      }
     });
 
     // Clear saved local chat history
     clearChatBtn.addEventListener('click', () => {
       try { localStorage.removeItem(getHistoryKey()); } catch (e) {}
+      chatTranscript = [];
       messagesDiv.innerHTML = '';
       renderMessage('System', 'Local chat history cleared.', null, true, false);
     });
@@ -684,11 +804,15 @@
     endMeetingBtn.addEventListener('click', () => {
       if (!isVerifiedOwner) return;
       if (typeof window._currentPublishPayload === 'function') {
+        // Clear any retained permanent_state message on the broker
+        if (mqttClient && mqttClient.connected && window._currentTopic) {
+          mqttClient.publish(window._currentTopic, '', { retain: true });
+        }
         window._currentPublishPayload({
           type: 'end_meeting',
           senderId: myClientId,
           isOwner: true,
-          ownerToken: VALID_OWNER_ID
+          ownerToken: isPermanentMeeting ? PERMANENT_OWNER_ID : VALID_OWNER_ID
         });
       }
       handleMeetingEnded(currentRoomName);
@@ -701,6 +825,7 @@
       }
       disconnectRoomTransports();
       isVerifiedOwner = false;
+      isPermanentMeeting = false;
       ownerPresentInRoom = false;
       lastOwnerHeartbeat = 0;
       ownerIdInput.value = '';
