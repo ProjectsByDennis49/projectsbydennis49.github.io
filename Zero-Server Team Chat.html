@@ -267,6 +267,8 @@
     const roleBadge = document.getElementById('role-badge');
     const messagesDiv = document.getElementById('messages');
     const chatPanel = document.getElementById('chat-panel');
+    const chatForm = document.getElementById('chat-form');
+    const msgInput = document.getElementById('msg-input');
 
     const copyLinkBtn = document.getElementById('copy-link-btn');
     const exportPdfBtn = document.getElementById('export-pdf-btn');
@@ -674,20 +676,6 @@
         ownerHeartbeatInterval = setInterval(() => {
           if (!sessionEnded) publishPresence('owner_heartbeat');
         }, 3000);
-      } else if (!isPermanentMeeting) {
-        joinValidationTimer = setTimeout(() => {
-          if (!ownerPresentInRoom && !isPermanentMeeting && !sessionEnded) {
-            rejectNonOwnerWithoutHost('No active owner is in this meeting. Non-owners can only join when the owner is present.');
-          }
-        }, 2500);
-
-        ownerWatchdogInterval = setInterval(() => {
-          if (sessionEnded || isPermanentMeeting) return;
-          if (ownerPresentInRoom && Date.now() - lastOwnerHeartbeat > 9000) {
-            ownerPresentInRoom = false;
-            rejectNonOwnerWithoutHost('Owner disconnected from the team chat. Closing chat for everyone.');
-          }
-        }, 2000);
       }
 
       // Expose end-meeting and leave helpers for buttons
@@ -695,6 +683,15 @@
       window._currentPublishPresence = publishPresence;
       window._currentTopic = topic;
     }
+
+    // Chat message submission (allows both owners and non-owners to send messages)
+    chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = (msgInput.value || '').trim();
+      if (!text || typeof sendChat !== 'function') return;
+      sendChat(text);
+      msgInput.value = '';
+    });
 
     // Join form submission
     joinForm.addEventListener('submit', (e) => {
